@@ -1,0 +1,14 @@
+textfsm-rs
+Copyright 2025 textfsm-rs contributors
+
+This project is a Rust implementation based on Google's TextFSM.
+
+================================================================================
+
+Original TextFSM:
+Copyright 2010-2012 Google Inc.
+https://github.com/google/textfsm
+Licensed under the Apache License, Version 2.0
+
+TextFSM is a template-based state machine for parsing semi-formatted text,
+originally developed at Google for parsing network device CLI output.
