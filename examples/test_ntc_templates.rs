@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use textfsm_rs::{Template, Value, ListItem};
 use walkdir::WalkDir;
 
 /// Test results output format.
@@ -40,6 +41,7 @@ struct Args {
     templates_dir: PathBuf,
     tests_dir: PathBuf,
     output_file: PathBuf,
+    verbose: bool,
 }
 
 fn parse_args() -> Args {
@@ -48,6 +50,7 @@ fn parse_args() -> Args {
     let mut templates_dir = None;
     let mut tests_dir = None;
     let mut output_file = None;
+    let mut verbose = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -64,6 +67,10 @@ fn parse_args() -> Args {
                 output_file = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
+            "--verbose" | "-v" => {
+                verbose = true;
+                i += 1;
+            }
             _ => {
                 i += 1;
             }
@@ -74,6 +81,7 @@ fn parse_args() -> Args {
         templates_dir: templates_dir.expect("--templates is required"),
         tests_dir: tests_dir.expect("--tests is required"),
         output_file: output_file.expect("--output is required"),
+        verbose,
     }
 }
 
@@ -110,8 +118,14 @@ fn main() {
             match run_single_test(template_path, &test_file) {
                 Ok(()) => {
                     passed += 1;
+                    if args.verbose {
+                        println!("PASS: {} - {}", template_name, test_file.display());
+                    }
                 }
                 Err(e) => {
+                    if args.verbose {
+                        println!("FAIL: {} - {}: {}", template_name, test_file.display(), e);
+                    }
                     failures.push(TestFailure {
                         template: template_name.to_string(),
                         test_file: test_file.display().to_string(),
@@ -157,23 +171,32 @@ fn main() {
 fn find_test_files(tests_dir: &PathBuf, template_name: &str) -> Vec<PathBuf> {
     let mut test_files = Vec::new();
 
-    // ntc-templates test structure: tests/{vendor}/{template_name}/*.yml
-    // Template name format: {vendor}_{os}_{command}.textfsm
-    for entry in WalkDir::new(tests_dir)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.path().extension().map_or(false, |ext| ext == "yml" || ext == "yaml")
-        })
-    {
-        let path = entry.path();
-        // Check if this test file is for our template
-        if let Some(parent) = path.parent() {
-            if let Some(dir_name) = parent.file_name().and_then(|s| s.to_str()) {
-                if dir_name == template_name {
-                    test_files.push(path.to_path_buf());
-                }
-            }
+    // ntc-templates structure:
+    // - Template: {vendor}_{os}_{command}.textfsm (e.g., arista_eos_show_clock.textfsm)
+    // - Tests: tests/{vendor}_{os}/{command}/*.yml (e.g., tests/arista_eos/show_clock/*.yml)
+    //
+    // Parse template name to get vendor_os and command
+    let parts: Vec<&str> = template_name.splitn(3, '_').collect();
+    if parts.len() < 3 {
+        return test_files;
+    }
+
+    let vendor_os = format!("{}_{}", parts[0], parts[1]);
+    let command = parts[2];
+
+    // Look for test directory: tests/{vendor_os}/{command}/
+    let test_dir = tests_dir.join(&vendor_os).join(command);
+
+    if test_dir.exists() {
+        for entry in WalkDir::new(&test_dir)
+            .max_depth(1)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.path().extension().map_or(false, |ext| ext == "yml" || ext == "yaml")
+            })
+        {
+            test_files.push(entry.path().to_path_buf());
         }
     }
 
@@ -198,27 +221,109 @@ fn run_single_test(template_path: &std::path::Path, test_file: &PathBuf) -> Resu
     let raw_input = fs::read_to_string(&raw_file)
         .map_err(|e| format!("failed to read raw file: {}", e))?;
 
-    // TODO: Implement actual parsing
-    // 1. Parse the template using textfsm_rs::Template::parse_str(&template_content)
-    // 2. Create a parser and parse the raw input
-    // 3. Compare results with test_data.parsed_sample
-
-    // Placeholder - implement your parsing logic here
-    let _template = textfsm_rs::Template::parse_str(&template_content)
+    // Parse the template
+    let template = Template::parse_str(&template_content)
         .map_err(|e| format!("failed to parse template: {}", e))?;
 
-    // let mut parser = template.parser();
-    // let results = parser.parse_text(&raw_input)
-    //     .map_err(|e| format!("failed to parse input: {}", e))?;
+    // Create parser and parse input
+    let mut parser = template.parser();
+    let results = parser.parse_text(&raw_input)
+        .map_err(|e| format!("failed to parse input: {}", e))?;
+
+    // Get header for mapping results to column names
+    let header = template.header();
 
     // Compare results with expected
-    // if results != test_data.parsed_sample {
-    //     return Err("output mismatch".to_string());
-    // }
+    compare_results(&results, &header, &test_data.parsed_sample)
+}
 
-    // For now, just check that the template parses
-    let _ = raw_input;
-    let _ = test_data;
+/// Compare parsed results with expected values from test YAML.
+fn compare_results(
+    results: &[Vec<Value>],
+    header: &[&str],
+    expected: &[HashMap<String, serde_yaml::Value>],
+) -> Result<(), String> {
+    if results.len() != expected.len() {
+        return Err(format!(
+            "row count mismatch: got {} rows, expected {}",
+            results.len(),
+            expected.len()
+        ));
+    }
+
+    for (row_idx, (result_row, expected_row)) in results.iter().zip(expected.iter()).enumerate() {
+        for (col_idx, value) in result_row.iter().enumerate() {
+            let col_name = header.get(col_idx).unwrap_or(&"unknown");
+
+            // ntc-templates uses uppercase column names in YAML
+            let expected_value = expected_row
+                .get(&col_name.to_uppercase())
+                .or_else(|| expected_row.get(*col_name));
+
+            if let Some(expected_val) = expected_value {
+                if !values_match(value, expected_val) {
+                    return Err(format!(
+                        "row {}, column '{}': got {:?}, expected {:?}",
+                        row_idx, col_name, value, expected_val
+                    ));
+                }
+            }
+        }
+    }
 
     Ok(())
+}
+
+/// Check if a parsed Value matches an expected YAML value.
+fn values_match(actual: &Value, expected: &serde_yaml::Value) -> bool {
+    match (actual, expected) {
+        (Value::Empty, serde_yaml::Value::Null) => true,
+        (Value::Empty, serde_yaml::Value::String(s)) => s.is_empty(),
+        (Value::Single(s), serde_yaml::Value::String(e)) => s == e,
+        (Value::Single(s), serde_yaml::Value::Number(n)) => {
+            // Handle numeric comparisons (YAML might parse "123" as number)
+            s == &n.to_string()
+        }
+        (Value::Single(s), serde_yaml::Value::Bool(b)) => {
+            // Handle boolean comparisons
+            s == &b.to_string() || (s == "True" && *b) || (s == "False" && !*b)
+        }
+        (Value::List(items), serde_yaml::Value::Sequence(seq)) => {
+            if items.len() != seq.len() {
+                return false;
+            }
+            items.iter().zip(seq.iter()).all(|(item, exp)| {
+                match item {
+                    ListItem::String(s) => {
+                        match exp {
+                            serde_yaml::Value::String(e) => s == e,
+                            serde_yaml::Value::Number(n) => s == &n.to_string(),
+                            _ => false,
+                        }
+                    }
+                    ListItem::Dict(d) => {
+                        match exp {
+                            serde_yaml::Value::Mapping(m) => {
+                                m.iter().all(|(k, v)| {
+                                    if let (serde_yaml::Value::String(key), serde_yaml::Value::String(val)) = (k, v) {
+                                        d.get(key).map_or(false, |actual_val| actual_val == val)
+                                    } else {
+                                        false
+                                    }
+                                })
+                            }
+                            _ => false,
+                        }
+                    }
+                }
+            })
+        }
+        (Value::List(_), serde_yaml::Value::Null) => false,
+        (Value::Empty, serde_yaml::Value::Sequence(seq)) => seq.is_empty(),
+        (Value::List(items), serde_yaml::Value::String(s)) => {
+            // Handle case where expected is empty string but we have empty list
+            items.is_empty() && s.is_empty()
+        }
+        _ => false,
+    }
 }

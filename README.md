@@ -12,8 +12,8 @@ This implementation is tested against the [ntc-templates](https://github.com/net
 
 | Metric | Value |
 |--------|-------|
-| Pass Rate | 96.9% |
-| Templates Tested | 500+ |
+| Pass Rate | 99.8% |
+| Tests Passed | 1633/1637 |
 
 ## Installation
 
