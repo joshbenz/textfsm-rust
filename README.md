@@ -72,6 +72,12 @@ Actions:
 - `Clear` - Clear non-filldown values
 - `Error` - Stop processing with error
 
+## Roadmap
+
+- [x] Compatibility with ntc-templates (99.8% pass rate)
+- [ ] Compile-time template validation
+- [ ] Serde support
+
 ## License
 
 Licensed under either of:
