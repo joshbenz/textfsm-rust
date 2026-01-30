@@ -1,0 +1,19 @@
+[package]
+name = "textfsm-rs"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Template-based state machine for parsing semi-formatted text"
+repository = "https://github.com/yourusername/textfsm-rs"
+keywords = ["parser", "fsm", "network", "cli", "template"]
+categories = ["parsing", "text-processing"]
+
+[dependencies]
+fancy-regex = "0.17.0"
+thiserror = "2.0.18"
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"
+serde = { version = "1.0", features = ["derive"] }
+serde_yaml = "0.9"
+walkdir = "2.4"
