@@ -1,0 +1,80 @@
+name: Test against ntc-templates
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:  # Allow manual trigger
+
+env:
+  CARGO_TERM_COLOR: always
+  REQUIRED_PASS_RATE: 95
+
+jobs:
+  test-ntc-templates:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout textfsm-rs
+        uses: actions/checkout@v4
+
+      - name: Clone ntc-templates
+        run: |
+          git clone --depth 1 https://github.com/networktocode/ntc-templates.git /tmp/ntc-templates
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Run ntc-templates tests
+        id: test
+        run: |
+          cargo run --release --example test_ntc_templates -- \
+            --templates /tmp/ntc-templates/ntc_templates/templates \
+            --tests /tmp/ntc-templates/tests \
+            --output results.json
+
+          # Parse results
+          TOTAL=$(jq '.total' results.json)
+          PASSED=$(jq '.passed' results.json)
+          FAILED=$(jq '.failed' results.json)
+          PASS_RATE=$(jq '.pass_rate' results.json)
+
+          echo "total=$TOTAL" >> $GITHUB_OUTPUT
+          echo "passed=$PASSED" >> $GITHUB_OUTPUT
+          echo "failed=$FAILED" >> $GITHUB_OUTPUT
+          echo "pass_rate=$PASS_RATE" >> $GITHUB_OUTPUT
+
+          echo "## ntc-templates Test Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Metric | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|--------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Total | $TOTAL |" >> $GITHUB_STEP_SUMMARY
+          echo "| Passed | $PASSED |" >> $GITHUB_STEP_SUMMARY
+          echo "| Failed | $FAILED |" >> $GITHUB_STEP_SUMMARY
+          echo "| Pass Rate | ${PASS_RATE}% |" >> $GITHUB_STEP_SUMMARY
+          echo "| Required | ${REQUIRED_PASS_RATE}% |" >> $GITHUB_STEP_SUMMARY
+
+      - name: Check pass rate
+        env:
+          PASS_RATE: ${{ steps.test.outputs.pass_rate }}
+        run: |
+          PASS_RATE_INT=${PASS_RATE%.*}
+
+          if [ "$PASS_RATE_INT" -lt "$REQUIRED_PASS_RATE" ]; then
+            echo "::error::Pass rate ${PASS_RATE}% is below required ${REQUIRED_PASS_RATE}%"
+            exit 1
+          fi
+
+          echo "::notice::Pass rate ${PASS_RATE}% meets required ${REQUIRED_PASS_RATE}%"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ntc-templates-results
+          path: results.json
