@@ -11,8 +11,8 @@ authors = ["Joshua Benz (joshbenz) voidsifr@gmail.com"]
 readme = "README.md"
 
 [dependencies]
-textfsm-core = { path = "../textfsm-core" }
-textfsm-macros = { path = "../textfsm-macros" }
+textfsm-core = { version = "0.1.0", path = "../textfsm-core" }
+textfsm-macros = { version = "0.1.0", path = "../textfsm-macros" }
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

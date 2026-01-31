@@ -5,6 +5,12 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Core parsing library for TextFSM template-based state machine"
 repository = "https://github.com/joshbenz/textfsm-rs"
+homepage = "https://github.com/joshbenz/textfsm-rs"
+documentation = "https://docs.rs/textfsm-core"
+keywords = ["parser", "fsm", "network", "cli", "template"]
+categories = ["parsing", "text-processing", "network-programming"]
+authors = ["Joshua Benz <voidsifr@gmail.com>"]
+readme = "../README.md"
 
 [dependencies]
 fancy-regex = "0.17.0"
