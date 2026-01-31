@@ -50,6 +50,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "glob"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0cc23270f6e1808e30a928bdc84dea0b9b4136a8bc82338574f23baf47bbd280"
+
+[[package]]
 name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -205,15 +211,34 @@ dependencies = [
 ]
 
 [[package]]
-name = "textfsm-rust"
+name = "textfsm-core"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
+ "thiserror",
+]
+
+[[package]]
+name = "textfsm-macros"
+version = "0.1.0"
+dependencies = [
+ "glob",
+ "proc-macro2",
+ "quote",
+ "syn",
+ "textfsm-core",
+]
+
+[[package]]
+name = "textfsm-rust"
+version = "0.1.0"
+dependencies = [
  "pretty_assertions",
  "serde",
  "serde_json",
  "serde_yaml",
- "thiserror",
+ "textfsm-core",
+ "textfsm-macros",
  "walkdir",
 ]
 

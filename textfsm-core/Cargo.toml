@@ -1,0 +1,11 @@
+[package]
+name = "textfsm-core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Core parsing library for TextFSM template-based state machine"
+repository = "https://github.com/joshbenz/textfsm-rs"
+
+[dependencies]
+fancy-regex = "0.17.0"
+thiserror = "2.0.18"

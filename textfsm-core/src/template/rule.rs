@@ -118,7 +118,10 @@ impl Rule {
             let var_name = &result[start + 2..end];
 
             let template = templates.get(var_name).ok_or_else(|| {
-                TemplateError::InvalidSubstitution(format!("unknown variable '{}'", var_name))
+                TemplateError::InvalidSubstitution {
+                    line: line_num,
+                    message: format!("unknown variable '{}'", var_name),
+                }
             })?;
 
             result = format!("{}{}{}", &result[..start], template, &result[end + 1..]);

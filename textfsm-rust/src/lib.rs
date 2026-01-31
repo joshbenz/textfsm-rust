@@ -44,6 +44,20 @@
 //!    ```
 //!    Actions: `Next`, `Continue`, `Error`, `Record`, `Clear`, `Clearall`, `NoRecord`
 //!
+//! ## Compile-Time Template Validation
+//!
+//! Use the validation macros to catch template errors at compile time:
+//!
+//! ```rust,ignore
+//! use textfsm_rust::{validate_template, validate_templates};
+//!
+//! // Validate a single template file
+//! validate_template!("templates/cisco_show_version.textfsm");
+//!
+//! // Validate all .textfsm files in a directory
+//! validate_templates!("templates/");
+//! ```
+//!
 //! ## Example Template
 //!
 //! ```text
@@ -57,15 +71,8 @@
 //!   ^  IP: ${IPAddress} -> Record
 //! ```
 
-mod error;
-mod parser;
-mod template;
-mod types;
+// Re-export everything from textfsm-core
+pub use textfsm_core::*;
 
-pub use error::{ParseError, TemplateError, TextFsmError};
-pub use parser::{Parser, ValueState};
-pub use template::{Rule, State, Template, ValueDef};
-pub use types::{LineOp, ListItem, RecordOp, Transition, Value, ValueOption, ValueOptions};
-
-/// Result type alias using TextFsmError.
-pub type Result<T> = std::result::Result<T, TextFsmError>;
+// Re-export macros from textfsm-macros
+pub use textfsm_macros::{validate_template, validate_templates};

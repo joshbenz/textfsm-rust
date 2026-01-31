@@ -50,8 +50,8 @@ pub enum TemplateError {
     #[error("expected blank line after Value definitions at line {0}")]
     ExpectedBlankLine(usize),
 
-    #[error("invalid variable substitution '{0}'")]
-    InvalidSubstitution(String),
+    #[error("invalid variable substitution at line {line}: {message}")]
+    InvalidSubstitution { line: usize, message: String },
 }
 
 /// Errors that occur during text parsing (runtime).

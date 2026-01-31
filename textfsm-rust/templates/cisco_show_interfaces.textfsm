@@ -1,0 +1,10 @@
+Value Required Interface (\S+)
+Value Status (up|down|administratively down)
+Value Protocol (up|down)
+Value IPAddress (\d+\.\d+\.\d+\.\d+)
+Value MTU (\d+)
+
+Start
+  ^${Interface} is ${Status}, line protocol is ${Protocol} -> Continue
+  ^\s+Internet address is ${IPAddress} -> Continue
+  ^\s+MTU ${MTU} bytes -> Record

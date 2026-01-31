@@ -6,14 +6,15 @@ A Rust implementation of Google's [TextFSM](https://github.com/google/textfsm) t
 
 TextFSM is a template-based state machine originally developed by Google for parsing CLI output from network devices. This crate provides a native Rust implementation with the same template syntax and behavior.
 
-## Compatibility
+## Features
 
-This implementation is tested against the [ntc-templates](https://github.com/networktocode/ntc-templates) repository, a collection of 500+ TextFSM templates for parsing network device output.
-
-| Metric | Value |
-|--------|-------|
-| Pass Rate | 99.8% |
-| Tests Passed | 1633/1637 |
+- **Battle-tested compatibility** - 99.8% pass rate against the [ntc-templates](https://github.com/networktocode/ntc-templates) test suite (1633/1637 tests)
+- **Compile-time template validation** - Catch template errors at compile time with proc macros, not at runtime
+- **Thread-safe design** - `Template` is `Send + Sync`; share compiled templates across threads with zero overhead
+- **Detailed error messages** - Template errors include line numbers, context, and suggestions
+- **Full TextFSM syntax** - All value options (`Required`, `Filldown`, `Fillup`, `List`, `Key`) and actions (`Next`, `Continue`, `Record`, `Clear`, `Error`)
+- **Efficient regex handling** - Uses [fancy-regex](https://docs.rs/fancy-regex) which delegates to the fast [regex](https://docs.rs/regex) crate when advanced features aren't needed
+- **Python regex compatibility** - Handles Python regex quirks like `\<` and `\>` automatically
 
 ## Installation
 
@@ -24,7 +25,7 @@ Add to your `Cargo.toml`:
 textfsm-rust = "0.1"
 ```
 
-## Usage
+## Quick Start
 
 ```rust
 use textfsm_rust::Template;
@@ -37,8 +38,39 @@ Start
   ^Name: ${Name}, Age: ${Age} -> Record
 "#)?;
 
+let mut parser = template.parser();
 let input = "Name: Alice, Age: 30\nName: Bob, Age: 25\n";
-let results = template.parse(input)?;
+let results = parser.parse_text(input)?;
+```
+
+## Compile-Time Template Validation
+
+Catch template errors before your program runs:
+
+```rust
+use textfsm_rust::{validate_template, validate_templates, Template};
+
+// Validate a single template at compile time
+validate_template!("templates/cisco_show_version.textfsm");
+
+// Validate all .textfsm files in a directory
+validate_templates!("templates/");
+
+// Parse at runtime when you need it
+let template = Template::parse_str(
+    include_str!("templates/cisco_show_version.textfsm")
+).expect("validated at compile time");
+```
+
+If a template is invalid, you get a compile error with the template line number:
+
+```
+error: Template validation failed for 'templates/bad.textfsm':
+       invalid variable substitution at line 8: unknown variable 'Interfce'
+ --> src/main.rs:4:21
+  |
+4 | validate_template!("templates/bad.textfsm");
+  |                    ^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
 ## Template Syntax
@@ -72,10 +104,6 @@ Actions:
 - `Clear` - Clear non-filldown values
 - `Error` - Stop processing with error
 
-## Performance
-
-This crate uses [fancy-regex](https://docs.rs/fancy-regex) for pattern matching, which automatically delegates to the high-performance [regex](https://docs.rs/regex) crate for patterns that don't require advanced features. Backtracking is only used when necessary for lookahead, lookbehind, or backreferences - giving you the best of both worlds without manual optimization.
-
 ## Thread Safety
 
 `Template` is `Send + Sync` and can be safely shared across threads. The compiled template (including all regexes) is immutable after creation, so you can wrap it in an `Arc` and share it freely.
@@ -99,11 +127,36 @@ let handles: Vec<_> = inputs.into_iter().map(|input| {
 
 This design is efficient for concurrent workloads like parsing output from multiple network devices in parallel.
 
+## Error Messages
+
+Template errors include line numbers to help you fix issues quickly:
+
+```
+invalid variable substitution at line 8: unknown variable 'Interfce'
+```
+
+```
+invalid Value definition at line 3: regex must be wrapped in parentheses
+```
+
+```
+invalid rule at line 12: unclosed variable substitution
+```
+
+```
+missing required 'Start' state
+```
+
 ## Roadmap
 
-- [x] Compatibility with ntc-templates (99.8% pass rate)
-- [ ] Compile-time template validation
-- [ ] Serde support
+- [x] Full TextFSM syntax compatibility
+- [x] Tested against ntc-templates (99.8% pass rate)
+- [x] Thread-safe template sharing
+- [x] Compile-time template validation macros
+- [ ] Serde serialization for parsed results
+- [ ] CliTable - index-based template selection by command/platform (like [Python's CliTable](https://github.com/google/textfsm/wiki/Cli-Table))
+- [ ] Template linting and suggestions
+- [ ] Performance benchmarks vs Python implementation
 
 ## License
 

@@ -1,0 +1,5 @@
+Value Name (\S+)
+Value Age (\d+)
+
+Start
+  ^Name: ${Name}, Age: ${Age} -> Record
