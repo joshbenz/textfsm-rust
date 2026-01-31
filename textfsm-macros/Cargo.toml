@@ -5,6 +5,12 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Compile-time template validation macros for TextFSM"
 repository = "https://github.com/joshbenz/textfsm-rs"
+homepage = "https://github.com/joshbenz/textfsm-rs"
+documentation = "https://docs.rs/textfsm-macros"
+keywords = ["parser", "fsm", "network", "textfsm", "macro"]
+categories = ["parsing", "text-processing", "development-tools::procedural-macro-helpers"]
+authors = ["Joshua Benz <voidsifr@gmail.com>"]
+readme = "../README.md"
 
 [lib]
 proc-macro = true

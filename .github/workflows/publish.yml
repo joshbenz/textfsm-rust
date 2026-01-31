@@ -24,12 +24,6 @@ jobs:
       - name: Run tests
         run: cargo test
 
-      - name: Dry run publish (all crates)
-        run: |
-          cargo publish -p textfsm-core --dry-run
-          cargo publish -p textfsm-macros --dry-run
-          cargo publish -p textfsm-rust --dry-run
-
       - name: Publish textfsm-core
         run: cargo publish -p textfsm-core
         env:
