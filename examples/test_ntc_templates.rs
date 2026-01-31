@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use textfsm_rs::{Template, Value, ListItem};
+use textfsm_rust::{Template, Value, ListItem};
 use walkdir::WalkDir;
 
 /// Test results output format.

@@ -1,12 +1,12 @@
 [package]
-name = "textfsm-rs"
+name = "textfsm-rust"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Template-based state machine for parsing semi-formatted text based on Google's TextFSM"
 repository = "https://github.com/joshbenz/textfsm-rs"
 keywords = ["parser", "fsm", "network", "cli", "template"]
-categories = ["parsing", "text-processing"]
+categories = ["parsing", "text-processing", "network-programming"]
 authors = ["Joshua Benz (joshbenz) voidsifr@gmail.com"]
 readme = "README.md"
 

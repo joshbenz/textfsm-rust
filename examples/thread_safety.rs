@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 use std::thread;
-use textfsm_rs::Template;
+use textfsm_rust::Template;
 
 fn main() {
     // Compile-time verification that Template is Send + Sync

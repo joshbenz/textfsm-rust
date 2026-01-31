@@ -1,4 +1,4 @@
-# textfsm-rs
+# textfsm-rust
 
 A Rust implementation of Google's [TextFSM](https://github.com/google/textfsm) template-based state machine for parsing semi-formatted text.
 
@@ -21,13 +21,13 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-textfsm-rs = "0.1"
+textfsm-rust = "0.1"
 ```
 
 ## Usage
 
 ```rust
-use textfsm_rs::Template;
+use textfsm_rust::Template;
 
 let template = Template::parse_str(r#"
 Value Name (\S+)

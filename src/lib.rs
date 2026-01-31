@@ -8,7 +8,7 @@
 //! ## Quick Start
 //!
 //! ```rust
-//! use textfsm_rs::Template;
+//! use textfsm_rust::Template;
 //!
 //! let template_str = r#"
 //! Value Name (\S+)
