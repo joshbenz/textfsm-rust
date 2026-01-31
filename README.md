@@ -72,6 +72,33 @@ Actions:
 - `Clear` - Clear non-filldown values
 - `Error` - Stop processing with error
 
+## Performance
+
+This crate uses [fancy-regex](https://docs.rs/fancy-regex) for pattern matching, which automatically delegates to the high-performance [regex](https://docs.rs/regex) crate for patterns that don't require advanced features. Backtracking is only used when necessary for lookahead, lookbehind, or backreferences - giving you the best of both worlds without manual optimization.
+
+## Thread Safety
+
+`Template` is `Send + Sync` and can be safely shared across threads. The compiled template (including all regexes) is immutable after creation, so you can wrap it in an `Arc` and share it freely.
+
+`Parser` is a lightweight, stateful wrapper that borrows a `Template`. Create one per thread - they're cheap since they don't copy the compiled regexes.
+
+```rust
+use std::sync::Arc;
+use std::thread;
+
+let template = Arc::new(Template::parse_str(template_str)?);
+
+let handles: Vec<_> = inputs.into_iter().map(|input| {
+    let template = Arc::clone(&template);
+    thread::spawn(move || {
+        let mut parser = template.parser();
+        parser.parse_text(&input)
+    })
+}).collect();
+```
+
+This design is efficient for concurrent workloads like parsing output from multiple network devices in parallel.
+
 ## Roadmap
 
 - [x] Compatibility with ntc-templates (99.8% pass rate)
