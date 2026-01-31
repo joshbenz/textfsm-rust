@@ -7,6 +7,8 @@ description = "Template-based state machine for parsing semi-formatted text base
 repository = "https://github.com/joshbenz/textfsm-rs"
 keywords = ["parser", "fsm", "network", "cli", "template"]
 categories = ["parsing", "text-processing"]
+authors = ["Joshua Benz (joshbenz) voidsifr@gmail.com"]
+readme = "README.md"
 
 [dependencies]
 fancy-regex = "0.17.0"
