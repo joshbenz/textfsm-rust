@@ -1,6 +1,6 @@
 [package]
 name = "textfsm-rust"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Template-based state machine for parsing semi-formatted text based on Google's TextFSM"
@@ -17,8 +17,8 @@ default = []
 serde = ["textfsm-core/serde", "dep:serde"]
 
 [dependencies]
-textfsm-core = { version = "0.1.0", path = "../textfsm-core" }
-textfsm-macros = { version = "0.1.0", path = "../textfsm-macros" }
+textfsm-core = { version = "0.2.0", path = "../textfsm-core" }
+textfsm-macros = { version = "0.2.0", path = "../textfsm-macros" }
 serde = { version = "1.0", optional = true }
 
 [dev-dependencies]

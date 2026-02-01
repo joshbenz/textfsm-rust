@@ -9,8 +9,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
-use textfsm_rust::{Template, Value, ListItem};
+use std::path::{Path, PathBuf};
+use textfsm_rust::{ListItem, Template, Value};
 use walkdir::WalkDir;
 
 /// Test results output format.
@@ -100,7 +100,7 @@ fn main() {
     for entry in WalkDir::new(&args.templates_dir)
         .into_iter()
         .filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().map_or(false, |ext| ext == "textfsm"))
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "textfsm"))
     {
         let template_path = entry.path();
         let template_name = template_path
@@ -168,7 +168,7 @@ fn main() {
     println!("Results written to {}", args.output_file.display());
 }
 
-fn find_test_files(tests_dir: &PathBuf, template_name: &str) -> Vec<PathBuf> {
+fn find_test_files(tests_dir: &Path, template_name: &str) -> Vec<PathBuf> {
     let mut test_files = Vec::new();
 
     // ntc-templates structure:
@@ -193,7 +193,7 @@ fn find_test_files(tests_dir: &PathBuf, template_name: &str) -> Vec<PathBuf> {
             .into_iter()
             .filter_map(|e| e.ok())
             .filter(|e| {
-                e.path().extension().map_or(false, |ext| ext == "yml" || ext == "yaml")
+                e.path().extension().is_some_and(|ext| ext == "yml" || ext == "yaml")
             })
         {
             test_files.push(entry.path().to_path_buf());
@@ -203,7 +203,7 @@ fn find_test_files(tests_dir: &PathBuf, template_name: &str) -> Vec<PathBuf> {
     test_files
 }
 
-fn run_single_test(template_path: &std::path::Path, test_file: &PathBuf) -> Result<(), String> {
+fn run_single_test(template_path: &std::path::Path, test_file: &Path) -> Result<(), String> {
     // Read template
     let template_content = fs::read_to_string(template_path)
         .map_err(|e| format!("failed to read template: {}", e))?;
@@ -260,13 +260,13 @@ fn compare_results(
                 .get(&col_name.to_uppercase())
                 .or_else(|| expected_row.get(*col_name));
 
-            if let Some(expected_val) = expected_value {
-                if !values_match(value, expected_val) {
-                    return Err(format!(
-                        "row {}, column '{}': got {:?}, expected {:?}",
-                        row_idx, col_name, value, expected_val
-                    ));
-                }
+            if let Some(expected_val) = expected_value
+                && !values_match(value, expected_val)
+            {
+                return Err(format!(
+                    "row {}, column '{}': got {:?}, expected {:?}",
+                    row_idx, col_name, value, expected_val
+                ));
             }
         }
     }
@@ -306,7 +306,7 @@ fn values_match(actual: &Value, expected: &serde_yaml::Value) -> bool {
                             serde_yaml::Value::Mapping(m) => {
                                 m.iter().all(|(k, v)| {
                                     if let (serde_yaml::Value::String(key), serde_yaml::Value::String(val)) = (k, v) {
-                                        d.get(key).map_or(false, |actual_val| actual_val == val)
+                                        d.get(key) == Some(val)
                                     } else {
                                         false
                                     }

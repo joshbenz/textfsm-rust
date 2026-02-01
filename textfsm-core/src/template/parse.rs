@@ -134,16 +134,16 @@ pub fn parse_template<R: BufRead>(reader: R) -> Result<Template, TemplateError> 
     }
 
     // Validate End/EOF states are empty
-    if let Some(state) = states.get("End") {
-        if !state.rules.is_empty() {
-            return Err(TemplateError::NonEmptyEndState);
-        }
+    if let Some(state) = states.get("End")
+        && !state.rules.is_empty()
+    {
+        return Err(TemplateError::NonEmptyEndState);
     }
 
-    if let Some(state) = states.get("EOF") {
-        if !state.rules.is_empty() {
-            return Err(TemplateError::NonEmptyEofState);
-        }
+    if let Some(state) = states.get("EOF")
+        && !state.rules.is_empty()
+    {
+        return Err(TemplateError::NonEmptyEofState);
     }
 
     // Remove End state if present (it's just a marker)
@@ -159,10 +159,12 @@ pub fn parse_template<R: BufRead>(reader: R) -> Result<Template, TemplateError> 
                 continue;
             }
 
-            if let crate::types::Transition::State(ref target) = rule.transition {
-                if target != "End" && target != "EOF" && !states.contains_key(target) {
-                    return Err(TemplateError::UndefinedState(target.clone()));
-                }
+            if let crate::types::Transition::State(ref target) = rule.transition
+                && target != "End"
+                && target != "EOF"
+                && !states.contains_key(target)
+            {
+                return Err(TemplateError::UndefinedState(target.clone()));
             }
         }
     }

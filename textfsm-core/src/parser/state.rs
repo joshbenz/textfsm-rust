@@ -40,7 +40,7 @@ impl ValueState {
     }
 
     /// Assign a matched value.
-    pub fn assign(&mut self, value: String, all_results: &mut Vec<Vec<Value>>) {
+    pub fn assign(&mut self, value: String, all_results: &mut [Vec<Value>]) {
         if self.def.has_option(ValueOption::List) {
             self.assign_list(value.clone());
         } else {
@@ -88,7 +88,7 @@ impl ValueState {
         }
     }
 
-    fn backfill(&self, value: &str, results: &mut Vec<Vec<Value>>) {
+    fn backfill(&self, value: &str, results: &mut [Vec<Value>]) {
         // Walk backwards through results, filling empty entries
         for record in results.iter_mut().rev() {
             if self.index < record.len() {

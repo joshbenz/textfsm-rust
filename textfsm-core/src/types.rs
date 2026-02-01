@@ -34,9 +34,10 @@ pub enum RecordOp {
 }
 
 /// State transition target.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub enum Transition {
     /// Stay in current state.
+    #[default]
     Stay,
 
     /// Jump to named state.
@@ -47,12 +48,6 @@ pub enum Transition {
 
     /// EOF state (suppress implicit record on end of input).
     Eof,
-}
-
-impl Default for Transition {
-    fn default() -> Self {
-        Transition::Stay
-    }
 }
 
 /// Available options for Value definitions.
@@ -76,7 +71,7 @@ pub enum ValueOption {
 
 impl ValueOption {
     /// Parse option name from string.
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
             "Required" => Some(Self::Required),
             "Filldown" => Some(Self::Filldown),

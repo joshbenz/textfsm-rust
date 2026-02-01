@@ -73,7 +73,7 @@ impl<'t> Parser<'t> {
 
         // Implicit EOF behavior
         if self.current_state != "End"
-            && !self.template.get_state("EOF").is_some()
+            && self.template.get_state("EOF").is_none()
             && eof
         {
             self.append_record();
@@ -95,7 +95,7 @@ impl<'t> Parser<'t> {
             .map(|row| {
                 header
                     .iter()
-                    .zip(row.into_iter())
+                    .zip(row)
                     .map(|(k, v)| (k.to_lowercase(), v.as_string()))
                     .collect()
             })

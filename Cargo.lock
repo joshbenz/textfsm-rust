@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "textfsm-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fancy-regex",
  "serde",
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "textfsm-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glob",
  "proc-macro2",
@@ -232,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "textfsm-rust"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pretty_assertions",
  "serde",

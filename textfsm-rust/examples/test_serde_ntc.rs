@@ -8,7 +8,7 @@
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use textfsm_rust::{Template, Value};
 use walkdir::WalkDir;
 
@@ -55,6 +55,7 @@ fn parse_args() -> Args {
 
 /// Dynamic record type that can hold any parsed values.
 /// Uses Value directly since it now implements Deserialize.
+#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 struct DynamicRecord(HashMap<String, Value>);
 
@@ -75,7 +76,7 @@ fn main() {
     for entry in WalkDir::new(&args.templates_dir)
         .into_iter()
         .filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().map_or(false, |ext| ext == "textfsm"))
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "textfsm"))
     {
         let template_path = entry.path();
         let template_name = template_path
@@ -130,7 +131,7 @@ fn main() {
     }
 }
 
-fn find_test_files(tests_dir: &PathBuf, template_name: &str) -> Vec<PathBuf> {
+fn find_test_files(tests_dir: &Path, template_name: &str) -> Vec<PathBuf> {
     let mut test_files = Vec::new();
 
     let parts: Vec<&str> = template_name.splitn(3, '_').collect();
@@ -149,7 +150,7 @@ fn find_test_files(tests_dir: &PathBuf, template_name: &str) -> Vec<PathBuf> {
             .into_iter()
             .filter_map(|e| e.ok())
             .filter(|e| {
-                e.path().extension().map_or(false, |ext| ext == "yml" || ext == "yaml")
+                e.path().extension().is_some_and(|ext| ext == "yml" || ext == "yaml")
             })
         {
             test_files.push(entry.path().to_path_buf());
@@ -161,7 +162,7 @@ fn find_test_files(tests_dir: &PathBuf, template_name: &str) -> Vec<PathBuf> {
 
 fn run_test(
     template_path: &std::path::Path,
-    test_file: &PathBuf,
+    test_file: &Path,
     verbose: bool,
 ) -> Result<(bool, bool), String> {
     // Read template

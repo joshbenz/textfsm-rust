@@ -70,7 +70,7 @@ impl ValueDef {
                 // Could be "Options Name" - check if first part looks like options
                 // Options contain commas or are valid option names
                 if before_parts[0].contains(',')
-                    || ValueOption::from_str(before_parts[0]).is_some()
+                    || ValueOption::parse(before_parts[0]).is_some()
                 {
                     let opts = Self::parse_options(before_parts[0], line_num)?;
                     (opts, before_parts[1].to_string())
@@ -167,7 +167,7 @@ impl ValueDef {
                 continue;
             }
 
-            let opt = ValueOption::from_str(opt_name)
+            let opt = ValueOption::parse(opt_name)
                 .ok_or_else(|| TemplateError::UnknownOption(opt_name.into()))?;
 
             if !options.insert(opt) {
@@ -193,14 +193,13 @@ impl ValueDef {
         let mut chars = pattern.chars().peekable();
 
         while let Some(c) = chars.next() {
-            if c == '\\' {
-                if let Some(&next) = chars.peek() {
-                    if next == '<' || next == '>' {
-                        // Convert \< to < and \> to >
-                        result.push(chars.next().unwrap());
-                        continue;
-                    }
-                }
+            if c == '\\'
+                && let Some(&next) = chars.peek()
+                && (next == '<' || next == '>')
+            {
+                // Convert \< to < and \> to >
+                result.push(chars.next().unwrap());
+                continue;
             }
             result.push(c);
         }

@@ -99,12 +99,7 @@ impl Rule {
 
         // Find all ${var} patterns using a simple approach
         // We'll iterate and replace each one
-        loop {
-            let start = match result.find("${") {
-                Some(i) => i,
-                None => break,
-            };
-
+        while let Some(start) = result.find("${") {
             let end = match result[start..].find('}') {
                 Some(i) => start + i,
                 None => {
@@ -161,10 +156,10 @@ impl Rule {
                 // e.g., Error "LINE NOT FOUND" - the message is not a state
                 if line_op == LineOp::Error && idx < parts.len() {
                     let rest = parts[idx..].join(" ");
-                    if rest.starts_with('"') {
+                    if let Some(stripped) = rest.strip_prefix('"') {
                         // Extract quoted error message
-                        if let Some(end_quote) = rest[1..].find('"') {
-                            let message = rest[1..end_quote + 1].to_string();
+                        if let Some(end_quote) = stripped.find('"') {
+                            let message = stripped[..end_quote].to_string();
                             transition = Transition::State(message);
                         } else {
                             // Unterminated quote, take the rest as message
