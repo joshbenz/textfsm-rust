@@ -98,6 +98,8 @@ pub type ValueOptions = HashSet<ValueOption>;
 
 /// A single item in a List value.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(untagged))]
 pub enum ListItem {
     /// Simple string value.
     String(String),
@@ -108,6 +110,8 @@ pub enum ListItem {
 
 /// Runtime value during parsing.
 #[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(untagged))]
 pub enum Value {
     /// No value assigned.
     #[default]

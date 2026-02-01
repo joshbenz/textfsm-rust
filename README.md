@@ -10,6 +10,7 @@ TextFSM is a template-based state machine originally developed by Google for par
 
 - **Battle-tested compatibility** - 99.8% pass rate against the [ntc-templates](https://github.com/networktocode/ntc-templates) test suite (1633/1637 tests)
 - **Compile-time template validation** - Catch template errors at compile time with proc macros, not at runtime
+- **Serde integration** - Deserialize parsed results directly into typed Rust structs
 - **Thread-safe design** - `Template` is `Send + Sync`; share compiled templates across threads with zero overhead
 - **Detailed error messages** - Template errors include line numbers, context, and suggestions
 - **Full TextFSM syntax** - All value options (`Required`, `Filldown`, `Fillup`, `List`, `Key`) and actions (`Next`, `Continue`, `Record`, `Clear`, `Error`)
@@ -104,6 +105,48 @@ Actions:
 - `Clear` - Clear non-filldown values
 - `Error` - Stop processing with error
 
+## Serde Integration
+
+Enable the `serde` feature to deserialize parsed results directly into typed Rust structs:
+
+```toml
+[dependencies]
+textfsm-rust = { version = "0.1", features = ["serde"] }
+```
+
+```rust
+use textfsm_rust::{Deserialize, Template};
+
+#[derive(Deserialize, Debug)]
+struct Interface {
+    interface: String,
+    status: String,
+    ip_address: Option<String>,
+}
+
+let template = Template::parse_str(r#"
+Value Interface (\S+)
+Value Status (up|down)
+Value IP_Address (\d+\.\d+\.\d+\.\d+)
+
+Start
+  ^Interface: ${Interface} is ${Status}
+  ^  IP: ${IP_Address} -> Record
+"#)?;
+
+let mut parser = template.parser();
+let input = "Interface: eth0 is up\n  IP: 192.168.1.1\nInterface: eth1 is down\n  IP: 10.0.0.1\n";
+
+// Deserialize directly into typed structs
+let interfaces: Vec<Interface> = parser.parse_text_into(input)?;
+
+assert_eq!(interfaces[0].interface, "eth0");
+assert_eq!(interfaces[0].status, "up");
+assert_eq!(interfaces[0].ip_address, Some("192.168.1.1".into()));
+```
+
+Field names are matched case-insensitively against template value names (underscores are preserved).
+
 ## Thread Safety
 
 `Template` is `Send + Sync` and can be safely shared across threads. The compiled template (including all regexes) is immutable after creation, so you can wrap it in an `Arc` and share it freely.
@@ -153,7 +196,7 @@ missing required 'Start' state
 - [x] Tested against ntc-templates (99.8% pass rate)
 - [x] Thread-safe template sharing
 - [x] Compile-time template validation macros
-- [ ] Serde serialization for parsed results
+- [x] Serde deserialization for parsed results
 - [ ] CliTable - index-based template selection by command/platform (like [Python's CliTable](https://github.com/google/textfsm/wiki/Cli-Table))
 - [ ] Template linting and suggestions
 - [ ] Performance benchmarks vs Python implementation
