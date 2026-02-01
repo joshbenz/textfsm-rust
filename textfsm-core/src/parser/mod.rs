@@ -126,7 +126,14 @@ impl<'t> Parser<'t> {
         T: serde::de::DeserializeOwned,
     {
         let results = self.parse_text(text)?;
-        let header = self.template.header();
+
+        // Pre-compute lowercased headers once, not per-record
+        let header: Vec<String> = self
+            .template
+            .header()
+            .iter()
+            .map(|s| s.to_lowercase())
+            .collect();
 
         results
             .into_iter()

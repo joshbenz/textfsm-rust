@@ -884,6 +884,10 @@ impl<'de, 'a, S: AsRef<str>> MapAccess<'de> for RecordMapAccess<'a, S> {
             return Ok(None);
         }
 
+        // Note: Callers should pre-lowercase headers for best performance.
+        // We still call to_lowercase() here for API flexibility, but
+        // parse_text_into() pre-computes lowercase headers to avoid
+        // repeated allocations across records.
         let key = self.header[self.index].as_ref().to_lowercase();
         self.pending_value = self.values.next();
         self.index += 1;
