@@ -59,6 +59,9 @@ pub enum TemplateError {
 pub enum ParseError {
     #[error("error triggered by rule at line {rule_line}: {message}")]
     RuleError { rule_line: usize, message: String },
+
+    #[error("deserialization error: {0}")]
+    DeserializeError(String),
 }
 
 /// Combined error type for public API.

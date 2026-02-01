@@ -58,6 +58,33 @@
 //! validate_templates!("templates/");
 //! ```
 //!
+//! ## Serde Integration
+//!
+//! Enable the `serde` feature to deserialize parsed results directly into typed structs:
+//!
+//! ```toml
+//! [dependencies]
+//! textfsm-rust = { version = "0.1", features = ["serde"] }
+//! ```
+//!
+//! ```rust,ignore
+//! use textfsm_rust::{Deserialize, Template};
+//!
+//! #[derive(Deserialize, Debug)]
+//! struct Interface {
+//!     interface: String,
+//!     status: String,
+//! }
+//!
+//! let template = Template::parse_str(TEMPLATE)?;
+//! let mut parser = template.parser();
+//!
+//! // Deserialize directly into typed structs
+//! let interfaces: Vec<Interface> = parser.parse_text_into(input)?;
+//! ```
+//!
+//! Field names are matched case-insensitively against template value names.
+//!
 //! ## Example Template
 //!
 //! ```text
@@ -76,3 +103,7 @@ pub use textfsm_core::*;
 
 // Re-export macros from textfsm-macros
 pub use textfsm_macros::{validate_template, validate_templates};
+
+// Re-export serde's Deserialize trait when serde feature is enabled
+#[cfg(feature = "serde")]
+pub use serde::Deserialize;

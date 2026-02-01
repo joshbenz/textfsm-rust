@@ -12,6 +12,11 @@ categories = ["parsing", "text-processing", "network-programming"]
 authors = ["Joshua Benz <voidsifr@gmail.com>"]
 readme = "../README.md"
 
+[features]
+default = []
+serde = ["dep:serde"]
+
 [dependencies]
 fancy-regex = "0.17.0"
 thiserror = "2.0.18"
+serde = { version = "1.0", features = ["derive"], optional = true }

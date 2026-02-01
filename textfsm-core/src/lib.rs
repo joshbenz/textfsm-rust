@@ -26,11 +26,26 @@
 //!
 //! assert_eq!(results.len(), 2);
 //! ```
+//!
+//! ## Features
+//!
+//! - **`serde`** - Enable serde deserialization support. Allows using
+//!   [`Parser::parse_text_into`] to deserialize parsed results directly into
+//!   typed Rust structs.
+
+#[cfg(feature = "serde")]
+pub mod de;
 
 mod error;
 mod parser;
 mod template;
 mod types;
+
+#[cfg(feature = "serde")]
+pub use de::{
+    from_record, from_record_borrowed, from_value, DeserializeError, RecordDeserializer,
+    ValueDeserializer,
+};
 
 pub use error::{ParseError, TemplateError, TextFsmError};
 pub use parser::{Parser, ValueState};

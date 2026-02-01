@@ -102,6 +102,49 @@ impl<'t> Parser<'t> {
             .collect())
     }
 
+    /// Parse text and deserialize results into typed structs.
+    ///
+    /// This method parses the input text and deserializes each record directly
+    /// into the specified type `T` using serde.
+    ///
+    /// # Example
+    ///
+    /// ```rust,ignore
+    /// use serde::Deserialize;
+    ///
+    /// #[derive(Deserialize)]
+    /// struct Interface {
+    ///     interface: String,
+    ///     status: String,
+    /// }
+    ///
+    /// let interfaces: Vec<Interface> = parser.parse_text_into(input)?;
+    /// ```
+    #[cfg(feature = "serde")]
+    pub fn parse_text_into<T>(&mut self, text: &str) -> Result<Vec<T>, ParseError>
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        let results = self.parse_text(text)?;
+
+        // Pre-compute lowercased headers once, not per-record
+        let header: Vec<String> = self
+            .template
+            .header()
+            .iter()
+            .map(|s| s.to_lowercase())
+            .collect();
+
+        results
+            .into_iter()
+            .map(|record| {
+                // Use optimized path that borrows pre-lowercased headers
+                crate::de::from_record_borrowed(&header, record)
+                    .map_err(|e| ParseError::DeserializeError(e.to_string()))
+            })
+            .collect()
+    }
+
     /// Process a single input line.
     fn process_line(&mut self, line: &str) -> Result<(), ParseError> {
         let state = match self.template.get_state(&self.current_state) {
