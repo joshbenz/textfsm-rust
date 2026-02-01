@@ -138,7 +138,8 @@ impl<'t> Parser<'t> {
         results
             .into_iter()
             .map(|record| {
-                crate::de::from_record(&header, record)
+                // Use optimized path that borrows pre-lowercased headers
+                crate::de::from_record_borrowed(&header, record)
                     .map_err(|e| ParseError::DeserializeError(e.to_string()))
             })
             .collect()

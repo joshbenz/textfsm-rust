@@ -42,7 +42,10 @@ mod template;
 mod types;
 
 #[cfg(feature = "serde")]
-pub use de::{from_record, from_value, DeserializeError, RecordDeserializer, ValueDeserializer};
+pub use de::{
+    from_record, from_record_borrowed, from_value, DeserializeError, RecordDeserializer,
+    ValueDeserializer,
+};
 
 pub use error::{ParseError, TemplateError, TextFsmError};
 pub use parser::{Parser, ValueState};

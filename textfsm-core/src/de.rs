@@ -437,7 +437,7 @@ impl<'de> de::Deserializer<'de> for ValueDeserializer {
     }
 }
 
-/// Simple string deserializer (used for map keys).
+/// Simple string deserializer (used for map keys) - takes ownership.
 struct StringDeserializer(String);
 
 impl<'de> de::Deserializer<'de> for StringDeserializer {
@@ -454,6 +454,47 @@ impl<'de> de::Deserializer<'de> for StringDeserializer {
         bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str string bytes
         byte_buf option unit unit_struct newtype_struct seq tuple
         tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+/// Borrowed string deserializer (used for map keys) - zero allocation.
+struct BorrowedStrDeserializer<'a>(&'a str);
+
+impl<'de, 'a> de::Deserializer<'de> for BorrowedStrDeserializer<'a> {
+    type Error = DeserializeError;
+
+    fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+    where
+        V: Visitor<'de>,
+    {
+        visitor.visit_str(self.0)
+    }
+
+    fn deserialize_identifier<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+    where
+        V: Visitor<'de>,
+    {
+        visitor.visit_str(self.0)
+    }
+
+    fn deserialize_str<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+    where
+        V: Visitor<'de>,
+    {
+        visitor.visit_str(self.0)
+    }
+
+    fn deserialize_string<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+    where
+        V: Visitor<'de>,
+    {
+        visitor.visit_str(self.0)
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char bytes
+        byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct enum ignored_any
     }
 }
 
@@ -884,15 +925,13 @@ impl<'de, 'a, S: AsRef<str>> MapAccess<'de> for RecordMapAccess<'a, S> {
             return Ok(None);
         }
 
-        // Note: Callers should pre-lowercase headers for best performance.
-        // We still call to_lowercase() here for API flexibility, but
-        // parse_text_into() pre-computes lowercase headers to avoid
-        // repeated allocations across records.
-        let key = self.header[self.index].as_ref().to_lowercase();
+        // Borrow the header key directly - callers should pre-lowercase headers.
+        // This avoids allocating a new String for each field.
+        let key = self.header[self.index].as_ref();
         self.pending_value = self.values.next();
         self.index += 1;
 
-        seed.deserialize(StringDeserializer(key)).map(Some)
+        seed.deserialize(BorrowedStrDeserializer(key)).map(Some)
     }
 
     fn next_value_seed<V>(&mut self, seed: V) -> Result<V::Value, Self::Error>
@@ -915,10 +954,27 @@ where
 }
 
 /// Helper function to deserialize a record (list of values with header).
+///
+/// Note: Header names are lowercased to match struct field names.
 pub fn from_record<'de, T, S>(header: &[S], values: Vec<Value>) -> Result<T, DeserializeError>
 where
     T: de::Deserialize<'de>,
     S: AsRef<str>,
+{
+    // Pre-lowercase headers for case-insensitive field matching
+    let lowercase_header: Vec<String> = header.iter().map(|s| s.as_ref().to_lowercase()).collect();
+    T::deserialize(RecordDeserializer::new(&lowercase_header, values))
+}
+
+/// Optimized helper for pre-lowercased headers (zero allocation in hot path).
+///
+/// Use this when headers are already lowercase to avoid redundant allocations.
+pub fn from_record_borrowed<'de, T>(
+    header: &[String],
+    values: Vec<Value>,
+) -> Result<T, DeserializeError>
+where
+    T: de::Deserialize<'de>,
 {
     T::deserialize(RecordDeserializer::new(header, values))
 }
