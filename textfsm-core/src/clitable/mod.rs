@@ -340,13 +340,169 @@ fn normalize_key_value(s: &str) -> String {
     trimmed.to_string()
 }
 
-// Verify Send + Sync
 #[cfg(test)]
-fn _assert_send_sync() {
-    fn assert_send<T: Send>() {}
-    fn assert_sync<T: Sync>() {}
-    assert_send::<CliTable>();
-    assert_sync::<CliTable>();
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::thread;
+
+    // Verify Send + Sync at compile time
+    fn _assert_send_sync() {
+        fn assert_send<T: Send>() {}
+        fn assert_sync<T: Sync>() {}
+        assert_send::<CliTable>();
+        assert_sync::<CliTable>();
+    }
+
+    #[test]
+    fn test_concurrent_parsing() {
+        // Create a temporary index and template
+        let temp_dir = std::env::temp_dir().join("textfsm_concurrency_test");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        // Write a simple template
+        let template_content = r#"Value Name (\S+)
+Value Age (\d+)
+
+Start
+  ^Name: ${Name}, Age: ${Age} -> Record
+"#;
+        std::fs::write(temp_dir.join("test_template.textfsm"), template_content).unwrap();
+
+        // Write index file
+        let index_content = "Template, Platform, Command\ntest_template.textfsm, .*, show users\n";
+        std::fs::write(temp_dir.join("index"), index_content).unwrap();
+
+        // Create CliTable and wrap in Arc for sharing
+        let cli_table = Arc::new(
+            CliTable::new(temp_dir.join("index"), &temp_dir).expect("failed to create CliTable"),
+        );
+
+        // Test input
+        let input = "Name: Alice, Age: 30\nName: Bob, Age: 25\nName: Charlie, Age: 35\n";
+
+        // Spawn multiple threads that parse concurrently
+        let num_threads = 8;
+        let iterations_per_thread = 100;
+
+        let handles: Vec<_> = (0..num_threads)
+            .map(|thread_id| {
+                let cli_table = Arc::clone(&cli_table);
+                let input = input.to_string();
+
+                thread::spawn(move || {
+                    let mut attrs = HashMap::new();
+                    attrs.insert("Platform".to_string(), "test".to_string());
+                    attrs.insert("Command".to_string(), "show users".to_string());
+
+                    for i in 0..iterations_per_thread {
+                        let result = cli_table.parse_cmd(&input, &attrs);
+                        match result {
+                            Ok(table) => {
+                                assert_eq!(table.len(), 3, "thread {} iter {}: wrong row count", thread_id, i);
+                            }
+                            Err(e) => {
+                                panic!("thread {} iter {}: parse failed: {}", thread_id, i, e);
+                            }
+                        }
+                    }
+                    thread_id
+                })
+            })
+            .collect();
+
+        // Wait for all threads to complete
+        let mut completed = Vec::new();
+        for handle in handles {
+            let thread_id = handle.join().expect("thread panicked");
+            completed.push(thread_id);
+        }
+
+        assert_eq!(completed.len(), num_threads);
+
+        // Cleanup
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_concurrent_parsing_different_templates() {
+        // Create a temporary directory with multiple templates
+        let temp_dir = std::env::temp_dir().join("textfsm_concurrency_test_multi");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        // Write template A
+        let template_a = r#"Value Interface (\S+)
+Value Status (up|down)
+
+Start
+  ^${Interface} is ${Status} -> Record
+"#;
+        std::fs::write(temp_dir.join("template_a.textfsm"), template_a).unwrap();
+
+        // Write template B
+        let template_b = r#"Value Version (\S+)
+Value Uptime (\d+)
+
+Start
+  ^Version: ${Version}, Uptime: ${Uptime} -> Record
+"#;
+        std::fs::write(temp_dir.join("template_b.textfsm"), template_b).unwrap();
+
+        // Write index file with both templates
+        let index_content = r#"Template, Platform, Command
+template_a.textfsm, .*, show interfaces
+template_b.textfsm, .*, show version
+"#;
+        std::fs::write(temp_dir.join("index"), index_content).unwrap();
+
+        let cli_table = Arc::new(
+            CliTable::new(temp_dir.join("index"), &temp_dir).expect("failed to create CliTable"),
+        );
+
+        let input_a = "eth0 is up\neth1 is down\n";
+        let input_b = "Version: 1.2.3, Uptime: 3600\n";
+
+        let num_threads = 4;
+
+        let handles: Vec<_> = (0..num_threads)
+            .map(|thread_id| {
+                let cli_table = Arc::clone(&cli_table);
+                let input_a = input_a.to_string();
+                let input_b = input_b.to_string();
+
+                thread::spawn(move || {
+                    // Alternate between template A and B
+                    for i in 0..50 {
+                        if (thread_id + i) % 2 == 0 {
+                            let mut attrs = HashMap::new();
+                            attrs.insert("Platform".to_string(), "test".to_string());
+                            attrs.insert("Command".to_string(), "show interfaces".to_string());
+
+                            let table = cli_table.parse_cmd(&input_a, &attrs).unwrap();
+                            assert_eq!(table.len(), 2);
+                        } else {
+                            let mut attrs = HashMap::new();
+                            attrs.insert("Platform".to_string(), "test".to_string());
+                            attrs.insert("Command".to_string(), "show version".to_string());
+
+                            let table = cli_table.parse_cmd(&input_b, &attrs).unwrap();
+                            assert_eq!(table.len(), 1);
+                        }
+                    }
+                    thread_id
+                })
+            })
+            .collect();
+
+        for handle in handles {
+            handle.join().expect("thread panicked");
+        }
+
+        // Cleanup
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }
 
 #[cfg(feature = "serde")]
