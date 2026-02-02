@@ -215,6 +215,7 @@ name = "textfsm-core"
 version = "0.2.0"
 dependencies = [
  "fancy-regex",
+ "indexmap",
  "serde",
  "thiserror",
 ]

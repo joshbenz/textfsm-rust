@@ -170,7 +170,14 @@ impl IndexEntry {
                         value.clone()
                     };
 
-                    let regex = Regex::new(&expanded).map_err(|e| CliTableError::InvalidRegex {
+                    // Anchor pattern at start to match Python's re.match() behavior
+                    let anchored = if expanded.starts_with('^') {
+                        expanded
+                    } else {
+                        format!("^{}", expanded)
+                    };
+
+                    let regex = Regex::new(&anchored).map_err(|e| CliTableError::InvalidRegex {
                         line: line_num,
                         message: format!("{}: {}", column, e),
                     })?;

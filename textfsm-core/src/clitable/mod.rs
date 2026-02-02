@@ -169,45 +169,72 @@ impl CliTable {
     }
 
     /// Parse with multiple templates and merge results.
+    ///
+    /// This function handles multi-template parsing where the index specifies
+    /// multiple templates separated by colons (e.g., `template_a:template_b`).
+    ///
+    /// The merge strategy:
+    /// 1. Parse all templates and collect their results
+    /// 2. Find Key columns that exist in ALL templates (intersection)
+    /// 3. Use the first template's results as the "master" rows
+    /// 4. Merge data from subsequent templates into matching master rows
+    /// 5. Sort by the shared key columns
     fn parse_and_merge(
         &self,
         text: &str,
         template_names: &[String],
     ) -> Result<TextTable, CliTableError> {
         use crate::types::ValueOption;
+        use indexmap::IndexSet;
 
-        // Parse each template and collect results
-        let mut all_results: Vec<(Arc<Template>, Vec<Vec<crate::Value>>)> = Vec::new();
-        let mut key_columns: std::collections::HashSet<String> =
-            std::collections::HashSet::new();
+        // Type alias for parsed template results: (template, parsed rows, key columns)
+        type TemplateResults = (Arc<Template>, Vec<Vec<crate::Value>>, IndexSet<String>);
+
+        // Step 1: Parse each template and collect results + key columns
+        let mut all_results: Vec<TemplateResults> = Vec::new();
 
         for name in template_names {
             let template = self.load_template(name)?;
             let mut parser = template.parser();
             let results = parser.parse_text(text)?;
 
-            // Collect key columns from this template
-            for value_def in template.values() {
-                if value_def.has_option(ValueOption::Key) {
-                    key_columns.insert(value_def.name.clone());
-                }
-            }
+            // Collect key columns from this template (ordered)
+            let template_keys: IndexSet<String> = template
+                .values()
+                .iter()
+                .filter(|v| v.has_option(ValueOption::Key))
+                .map(|v| v.name.clone())
+                .collect();
 
-            all_results.push((template, results));
+            all_results.push((template, results, template_keys));
         }
 
-        // If only one template or no key columns, just concatenate
-        if all_results.len() == 1 || key_columns.is_empty() {
-            let (template, results) = all_results.into_iter().next().unwrap();
+        // Step 2: Find shared key columns (intersection of all templates' keys)
+        // Use IndexSet to maintain consistent ordering
+        let shared_keys: IndexSet<String> = if all_results.is_empty() {
+            IndexSet::new()
+        } else {
+            let first_keys = &all_results[0].2;
+            all_results
+                .iter()
+                .skip(1)
+                .fold(first_keys.clone(), |acc, (_, _, keys)| {
+                    acc.intersection(keys).cloned().collect()
+                })
+        };
+
+        // If only one template or no shared key columns, just use first template's results
+        if all_results.len() == 1 || shared_keys.is_empty() {
+            let (template, results, _) = all_results.into_iter().next().unwrap();
             let header: Vec<String> = template.header().iter().map(|s| s.to_string()).collect();
             return Ok(TextTable::from_values(header, results));
         }
 
-        // Build unified header
+        // Step 3: Build unified header from all templates (preserving order)
         let mut unified_header: Vec<String> = Vec::new();
         let mut header_index: HashMap<String, usize> = HashMap::new();
 
-        for (template, _) in &all_results {
+        for (template, _, _) in &all_results {
             for name in template.header() {
                 if let std::collections::hash_map::Entry::Vacant(e) = header_index.entry(name.to_string()) {
                     e.insert(unified_header.len());
@@ -216,53 +243,101 @@ impl CliTable {
             }
         }
 
-        // Merge rows by key values
-        let mut merged: HashMap<Vec<String>, Vec<crate::Value>> = HashMap::new();
+        // Step 4: Use first template as master, merge subsequent templates
+        let mut all_results_iter = all_results.into_iter();
+        let (first_template, first_results, _) = all_results_iter.next().unwrap();
+        let first_header: Vec<&str> = first_template.header();
 
-        for (template, results) in all_results {
+        // Initialize merged map with first template's rows
+        // Use IndexMap to preserve insertion order
+        let mut merged: indexmap::IndexMap<Vec<String>, Vec<crate::Value>> = indexmap::IndexMap::new();
+
+        for row in first_results {
+            let key = extract_key(&row, &first_header, &shared_keys);
+            let mut unified_row = vec![crate::Value::Empty; unified_header.len()];
+
+            // Copy values from first template to unified row
+            for (i, value) in row.into_iter().enumerate() {
+                if i < first_header.len()
+                    && let Some(&unified_idx) = header_index.get(first_header[i])
+                {
+                    unified_row[unified_idx] = value;
+                }
+            }
+
+            merged.insert(key, unified_row);
+        }
+
+        // Merge subsequent templates into existing rows only (don't create new rows)
+        for (template, results, _) in all_results_iter {
             let template_header: Vec<&str> = template.header();
 
             for row in results {
-                // Extract key for this row
-                let mut key: Vec<String> = Vec::new();
-                for key_col in &key_columns {
-                    if let Some(idx) = template_header.iter().position(|h| *h == key_col) {
-                        key.push(row.get(idx).map(|v| v.as_string()).unwrap_or_default());
-                    } else {
-                        key.push(String::new());
-                    }
-                }
+                let key = extract_key(&row, &template_header, &shared_keys);
 
-                // Get or create merged row
-                let merged_row = merged
-                    .entry(key)
-                    .or_insert_with(|| vec![crate::Value::Empty; unified_header.len()]);
-
-                // Copy values to unified positions
-                for (i, value) in row.into_iter().enumerate() {
-                    if !value.is_empty() {
-                        let col_name = template_header[i];
-                        if let Some(&unified_idx) = header_index.get(col_name) {
+                // Only merge into existing rows from the master template
+                if let Some(merged_row) = merged.get_mut(&key) {
+                    // Copy non-empty values to unified positions
+                    for (i, value) in row.into_iter().enumerate() {
+                        if !value.is_empty()
+                            && i < template_header.len()
+                            && let Some(&unified_idx) = header_index.get(template_header[i])
+                            && merged_row[unified_idx].is_empty()
+                        {
                             merged_row[unified_idx] = value;
                         }
                     }
                 }
+                // If key doesn't exist in master, we skip this row (don't create extra rows)
             }
         }
 
-        // Convert to TextTable
+        // Step 5: Convert to TextTable and sort
         let rows: Vec<Vec<crate::Value>> = merged.into_values().collect();
         let mut table = TextTable::from_values(unified_header, rows);
 
-        // Set superkey for sorting
-        let superkey: Vec<String> = key_columns.into_iter().collect();
+        // Set superkey for sorting (shared keys in deterministic order)
+        let superkey: Vec<String> = shared_keys.into_iter().collect();
         table.set_superkey(superkey);
-
-        // Sort by superkey to ensure consistent ordering
         table.sort();
 
         Ok(table)
     }
+}
+
+/// Extract a key from a row based on the shared key columns.
+/// Normalizes key values for consistent matching.
+fn extract_key(
+    row: &[crate::Value],
+    header: &[&str],
+    shared_keys: &indexmap::IndexSet<String>,
+) -> Vec<String> {
+    shared_keys
+        .iter()
+        .map(|key_col| {
+            header
+                .iter()
+                .position(|h| *h == key_col)
+                .and_then(|idx| row.get(idx))
+                .map(|v| normalize_key_value(&v.as_string()))
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Normalize a key value for consistent matching.
+/// - Trims whitespace
+/// - Removes leading zeros from pure numeric values
+fn normalize_key_value(s: &str) -> String {
+    let trimmed = s.trim();
+
+    // If it's a pure integer, normalize by parsing and reformatting
+    // This handles cases like "01" vs "1"
+    if let Ok(n) = trimmed.parse::<i64>() {
+        return n.to_string();
+    }
+
+    trimmed.to_string()
 }
 
 // Verify Send + Sync
