@@ -229,14 +229,6 @@ invalid rule at line 12: unclosed variable substitution
 missing required 'Start' state
 ```
 
-## Roadmap
-
-- [x] Full TextFSM syntax compatibility
-- [x] Tested against ntc-templates (98.5% pass rate)
-- [x] Thread-safe template sharing
-- [x] Compile-time template validation macros
-- [x] Serde deserialization for parsed results
-- [ ] CliTable - index-based template selection by command/platform
 
 
 ## Known Limitations
