@@ -215,7 +215,7 @@ When a `Value List` field is defined but never matches any input:
 | Python TextFSM | `["None"]` | List with literal string "None" |
 | Rust TextFSM | `[]` | Empty list |
 
-This affects ~14 ntc-templates tests. See [EMPTY_LIST_HANDLING.md](EMPTY_LIST_HANDLING.md) for details.
+This affects ~14 ntc-templates tests.
 
 **Workaround:** Check for empty lists in your code rather than checking for `["None"]`.
 
