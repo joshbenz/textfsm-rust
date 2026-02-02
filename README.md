@@ -8,8 +8,7 @@ TextFSM is a template-based state machine originally developed by Google for par
 
 ## Features
 
-- **Battle-tested compatibility** - 99.76% pass rate against the [ntc-templates](https://github.com/networktocode/ntc-templates) test suite (1633/1637 tests)
-- **CliTable support** - Automatic template selection by command/platform using ntc-templates index format (98.35% pass rate)
+- **Battle-tested compatibility** - 98.5% pass rate against the [ntc-templates](https://github.com/networktocode/ntc-templates) test suite (1612/1637 tests)
 - **Compile-time template validation** - Catch template errors at compile time with proc macros, not at runtime
 - **Serde integration** - Deserialize parsed results directly into typed Rust structs
 - **Thread-safe design** - `Template` and `CliTable` are `Send + Sync`; share across threads with zero overhead
@@ -233,13 +232,50 @@ missing required 'Start' state
 ## Roadmap
 
 - [x] Full TextFSM syntax compatibility
-- [x] Tested against ntc-templates (99.76% pass rate)
+- [x] Tested against ntc-templates (98.5% pass rate)
 - [x] Thread-safe template sharing
 - [x] Compile-time template validation macros
 - [x] Serde deserialization for parsed results
-- [x] CliTable - index-based template selection by command/platform (98.35% pass rate)
-- [ ] Template linting and suggestions
-- [ ] Performance benchmarks vs Python implementation
+- [ ] CliTable - index-based template selection by command/platform
+
+
+## Known Limitations
+
+### Compatibility with Python TextFSM
+
+This implementation achieves **98.5% compatibility** with ntc-templates (1612/1637 tests passing for direct template parsing). The remaining differences are documented below.
+
+#### Empty List Handling
+
+When a `Value List` field is defined but never matches any input:
+
+| Implementation | Output | Example |
+|----------------|--------|---------|
+| Python TextFSM | `["None"]` | List with literal string "None" |
+| Rust TextFSM | `[]` | Empty list |
+
+This affects ~14 ntc-templates tests.
+
+**Workaround:** Check for empty lists in your code rather than checking for `["None"]`.
+
+#### Regex: Quantified Lookbehinds
+
+The `fancy-regex` crate doesn't support quantifiers directly after lookbehinds:
+
+```
+# This pattern in cisco_ios_show_access-list.textfsm fails:
+(?<=[^()\s])+
+
+# Error: "Target of repeat operator is invalid"
+```
+
+This is a limitation of the regex engine, not our implementation. The pattern itself is arguably malformed (lookbehinds shouldn't be quantified). This affects 3 ntc-templates tests.
+
+### Test Results
+
+**Direct Template Parsing: 98.5% (1612/1637 tests)**
+
+Most failures are in edge cases for specific vendors (huawei_vrp, fortinet). Core functionality for Cisco IOS/NXOS/ASA, Arista EOS, and Juniper works reliably.
 
 ## License
 
