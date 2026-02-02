@@ -23,7 +23,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-textfsm-rust = "0.1"
+textfsm-rust = "0.3"
 ```
 
 ## Quick Start
