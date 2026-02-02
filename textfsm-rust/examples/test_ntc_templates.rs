@@ -1,15 +1,20 @@
 //! Test runner for ntc-templates compatibility testing.
 //!
+//! Uses parallel execution for faster testing.
+//!
 //! Usage:
-//!   cargo run --example test_ntc_templates -- \
+//!   cargo run --release --example test_ntc_templates -- \
 //!     --templates /path/to/ntc-templates/ntc_templates/templates \
 //!     --tests /path/to/ntc-templates/tests \
 //!     --output results.json
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use textfsm_rust::{ListItem, Template, Value};
 use walkdir::WalkDir;
 
@@ -23,7 +28,7 @@ struct TestResults {
     failures: Vec<TestFailure>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 struct TestFailure {
     template: String,
     test_file: String,
@@ -35,6 +40,13 @@ struct TestFailure {
 struct RawTestCase {
     #[serde(default)]
     parsed_sample: Vec<HashMap<String, serde_yaml::Value>>,
+}
+
+/// A single test case to run.
+struct TestCase {
+    template_path: PathBuf,
+    template_name: String,
+    test_file: PathBuf,
 }
 
 struct Args {
@@ -92,63 +104,63 @@ fn main() {
     println!("Tests directory: {}", args.tests_dir.display());
     println!("Output file: {}", args.output_file.display());
 
-    let mut total = 0;
-    let mut passed = 0;
-    let mut failures = Vec::new();
+    // Collect all test cases first
+    let test_cases = collect_test_cases(&args.templates_dir, &args.tests_dir);
+    let total = test_cases.len();
 
-    // Find all .textfsm template files
-    for entry in WalkDir::new(&args.templates_dir)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "textfsm"))
-    {
-        let template_path = entry.path();
-        let template_name = template_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("unknown");
+    println!("\nFound {} test cases, running in parallel...\n", total);
 
-        // Find corresponding test files
-        // ntc-templates structure: tests/{vendor}/{template_name}/*.yml
-        let test_files = find_test_files(&args.tests_dir, template_name);
+    // Thread-safe counters and failure collection
+    let passed = AtomicUsize::new(0);
+    let failures: Mutex<Vec<TestFailure>> = Mutex::new(Vec::new());
 
-        for test_file in test_files {
-            total += 1;
-
-            match run_single_test(template_path, &test_file) {
-                Ok(()) => {
-                    passed += 1;
-                    if args.verbose {
-                        println!("PASS: {} - {}", template_name, test_file.display());
-                    }
-                }
-                Err(e) => {
-                    if args.verbose {
-                        println!("FAIL: {} - {}: {}", template_name, test_file.display(), e);
-                    }
-                    failures.push(TestFailure {
-                        template: template_name.to_string(),
-                        test_file: test_file.display().to_string(),
-                        error: e,
-                    });
+    // Run tests in parallel
+    test_cases.par_iter().for_each(|test_case| {
+        match run_single_test(&test_case.template_path, &test_case.test_file) {
+            Ok(()) => {
+                passed.fetch_add(1, Ordering::Relaxed);
+                if args.verbose {
+                    println!(
+                        "PASS: {} - {}",
+                        test_case.template_name,
+                        test_case.test_file.display()
+                    );
                 }
             }
+            Err(e) => {
+                if args.verbose {
+                    println!(
+                        "FAIL: {} - {}: {}",
+                        test_case.template_name,
+                        test_case.test_file.display(),
+                        e
+                    );
+                }
+                let mut failures_guard = failures.lock().unwrap();
+                failures_guard.push(TestFailure {
+                    template: test_case.template_name.clone(),
+                    test_file: test_case.test_file.display().to_string(),
+                    error: e,
+                });
+            }
         }
-    }
+    });
 
-    let failed = total - passed;
+    let passed_count = passed.load(Ordering::Relaxed);
+    let failures_list = failures.into_inner().unwrap();
+    let failed = total - passed_count;
     let pass_rate = if total > 0 {
-        (passed as f64 / total as f64) * 100.0
+        (passed_count as f64 / total as f64) * 100.0
     } else {
         0.0
     };
 
     let results = TestResults {
         total,
-        passed,
+        passed: passed_count,
         failed,
         pass_rate,
-        failures,
+        failures: failures_list,
     };
 
     // Print summary
@@ -156,9 +168,9 @@ fn main() {
     println!(" Test Results");
     println!("========================================");
     println!("Total:     {}", total);
-    println!("Passed:    {}", passed);
+    println!("Passed:    {}", passed_count);
     println!("Failed:    {}", failed);
-    println!("Pass Rate: {:.1}%", pass_rate);
+    println!("Pass Rate: {:.2}%", pass_rate);
     println!("========================================\n");
 
     // Write results to JSON file
@@ -166,6 +178,37 @@ fn main() {
     fs::write(&args.output_file, json).expect("failed to write output file");
 
     println!("Results written to {}", args.output_file.display());
+}
+
+/// Collect all test cases from templates and tests directories.
+fn collect_test_cases(templates_dir: &Path, tests_dir: &Path) -> Vec<TestCase> {
+    let mut test_cases = Vec::new();
+
+    for entry in WalkDir::new(templates_dir)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "textfsm"))
+    {
+        let template_path = entry.path().to_path_buf();
+        let template_name = template_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("unknown")
+            .to_string();
+
+        // Find corresponding test files
+        let test_files = find_test_files(tests_dir, &template_name);
+
+        for test_file in test_files {
+            test_cases.push(TestCase {
+                template_path: template_path.clone(),
+                template_name: template_name.clone(),
+                test_file,
+            });
+        }
+    }
+
+    test_cases
 }
 
 fn find_test_files(tests_dir: &Path, template_name: &str) -> Vec<PathBuf> {
@@ -192,9 +235,7 @@ fn find_test_files(tests_dir: &Path, template_name: &str) -> Vec<PathBuf> {
             .max_depth(1)
             .into_iter()
             .filter_map(|e| e.ok())
-            .filter(|e| {
-                e.path().extension().is_some_and(|ext| ext == "yml" || ext == "yaml")
-            })
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "yml" || ext == "yaml"))
         {
             test_files.push(entry.path().to_path_buf());
         }
@@ -205,12 +246,12 @@ fn find_test_files(tests_dir: &Path, template_name: &str) -> Vec<PathBuf> {
 
 fn run_single_test(template_path: &std::path::Path, test_file: &Path) -> Result<(), String> {
     // Read template
-    let template_content = fs::read_to_string(template_path)
-        .map_err(|e| format!("failed to read template: {}", e))?;
+    let template_content =
+        fs::read_to_string(template_path).map_err(|e| format!("failed to read template: {}", e))?;
 
     // Read test file
-    let test_content = fs::read_to_string(test_file)
-        .map_err(|e| format!("failed to read test file: {}", e))?;
+    let test_content =
+        fs::read_to_string(test_file).map_err(|e| format!("failed to read test file: {}", e))?;
 
     // Parse test YAML
     let test_data: RawTestCase = serde_yaml::from_str(&test_content)
@@ -218,8 +259,8 @@ fn run_single_test(template_path: &std::path::Path, test_file: &Path) -> Result<
 
     // Get raw input from the .raw file (same name as .yml but with .raw extension)
     let raw_file = test_file.with_extension("raw");
-    let raw_input = fs::read_to_string(&raw_file)
-        .map_err(|e| format!("failed to read raw file: {}", e))?;
+    let raw_input =
+        fs::read_to_string(&raw_file).map_err(|e| format!("failed to read raw file: {}", e))?;
 
     // Parse the template
     let template = Template::parse_str(&template_content)
@@ -227,7 +268,8 @@ fn run_single_test(template_path: &std::path::Path, test_file: &Path) -> Result<
 
     // Create parser and parse input
     let mut parser = template.parser();
-    let results = parser.parse_text(&raw_input)
+    let results = parser
+        .parse_text(&raw_input)
         .map_err(|e| format!("failed to parse input: {}", e))?;
 
     // Get header for mapping results to column names
@@ -292,30 +334,24 @@ fn values_match(actual: &Value, expected: &serde_yaml::Value) -> bool {
             if items.len() != seq.len() {
                 return false;
             }
-            items.iter().zip(seq.iter()).all(|(item, exp)| {
-                match item {
-                    ListItem::String(s) => {
-                        match exp {
-                            serde_yaml::Value::String(e) => s == e,
-                            serde_yaml::Value::Number(n) => s == &n.to_string(),
-                            _ => false,
+            items.iter().zip(seq.iter()).all(|(item, exp)| match item {
+                ListItem::String(s) => match exp {
+                    serde_yaml::Value::String(e) => s == e,
+                    serde_yaml::Value::Number(n) => s == &n.to_string(),
+                    _ => false,
+                },
+                ListItem::Dict(d) => match exp {
+                    serde_yaml::Value::Mapping(m) => m.iter().all(|(k, v)| {
+                        if let (serde_yaml::Value::String(key), serde_yaml::Value::String(val)) =
+                            (k, v)
+                        {
+                            d.get(key) == Some(val)
+                        } else {
+                            false
                         }
-                    }
-                    ListItem::Dict(d) => {
-                        match exp {
-                            serde_yaml::Value::Mapping(m) => {
-                                m.iter().all(|(k, v)| {
-                                    if let (serde_yaml::Value::String(key), serde_yaml::Value::String(val)) = (k, v) {
-                                        d.get(key) == Some(val)
-                                    } else {
-                                        false
-                                    }
-                                })
-                            }
-                            _ => false,
-                        }
-                    }
-                }
+                    }),
+                    _ => false,
+                },
             })
         }
         (Value::List(_), serde_yaml::Value::Null) => false,

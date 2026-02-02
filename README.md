@@ -11,7 +11,7 @@ TextFSM is a template-based state machine originally developed by Google for par
 - **Battle-tested compatibility** - 98.5% pass rate against the [ntc-templates](https://github.com/networktocode/ntc-templates) test suite (1612/1637 tests)
 - **Compile-time template validation** - Catch template errors at compile time with proc macros, not at runtime
 - **Serde integration** - Deserialize parsed results directly into typed Rust structs
-- **Thread-safe design** - `Template` is `Send + Sync`; share compiled templates across threads with zero overhead
+- **Thread-safe design** - `Template` and `CliTable` are `Send + Sync`; share across threads with zero overhead
 - **Detailed error messages** - Template errors include line numbers, context, and suggestions
 - **Full TextFSM syntax** - All value options (`Required`, `Filldown`, `Fillup`, `List`, `Key`) and actions (`Next`, `Continue`, `Record`, `Clear`, `Error`)
 - **Efficient regex handling** - Uses [fancy-regex](https://docs.rs/fancy-regex) which delegates to the fast [regex](https://docs.rs/regex) crate when advanced features aren't needed
@@ -169,6 +169,45 @@ let handles: Vec<_> = inputs.into_iter().map(|input| {
 ```
 
 This design is efficient for concurrent workloads like parsing output from multiple network devices in parallel.
+
+## CliTable - Automatic Template Selection
+
+CliTable automatically selects the right template based on command and platform attributes, using the same index format as [ntc-templates](https://github.com/networktocode/ntc-templates):
+
+```rust
+use textfsm_rust::CliTable;
+use std::collections::HashMap;
+
+// Load index and templates directory
+let cli_table = CliTable::new(
+    "ntc-templates/ntc_templates/templates/index",
+    "ntc-templates/ntc_templates/templates"
+)?;
+
+// Parse CLI output with automatic template selection
+let mut attrs = HashMap::new();
+attrs.insert("Command".to_string(), "show version".to_string());
+attrs.insert("Platform".to_string(), "cisco_ios".to_string());
+
+let table = cli_table.parse_cmd(&cli_output, &attrs)?;
+
+// Access results
+for row in table.iter() {
+    println!("Version: {}", row.get("VERSION").unwrap());
+}
+```
+
+With serde, deserialize directly into typed structs:
+
+```rust
+#[derive(Deserialize)]
+struct Version {
+    version: String,
+    hostname: String,
+}
+
+let versions: Vec<Version> = cli_table.parse_cmd_into(&cli_output, &attrs)?;
+```
 
 ## Error Messages
 

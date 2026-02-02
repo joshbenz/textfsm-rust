@@ -73,6 +73,9 @@ pub enum TextFsmError {
     #[error(transparent)]
     Parse(#[from] ParseError),
 
+    #[error(transparent)]
+    CliTable(#[from] crate::clitable::CliTableError),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

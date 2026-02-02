@@ -229,3 +229,137 @@ pub fn validate_templates(input: TokenStream) -> TokenStream {
     // Success: expand to nothing
     TokenStream::from(quote! {})
 }
+
+/// Validates an index file and all templates it references at compile time.
+///
+/// This macro parses the index file, extracts all template file names from the
+/// Template column, and validates each template during compilation. If the index
+/// file is invalid or any referenced template is invalid, a compile error is emitted.
+///
+/// # Arguments
+///
+/// * `path` - A string literal path to the index file, relative to the
+///   calling crate's `Cargo.toml` directory. The templates are expected to be
+///   in the same directory as the index file.
+///
+/// # Example
+///
+/// ```rust,ignore
+/// use textfsm_macros::validate_index;
+///
+/// // Validate index and all referenced templates
+/// validate_index!("templates/index");
+/// ```
+///
+/// # Compile-time Errors
+///
+/// If the index or any template is invalid, you'll see a compile error like:
+///
+/// ```text
+/// error: Index validation failed for 'templates/index':
+///        Template 'cisco_show_version.textfsm' (line 3): invalid rule at line 5
+/// ```
+#[proc_macro]
+pub fn validate_index(input: TokenStream) -> TokenStream {
+    let path_lit = parse_macro_input!(input as LitStr);
+    let path_str = path_lit.value();
+
+    // Get the calling crate's manifest directory
+    let manifest_dir = match std::env::var("CARGO_MANIFEST_DIR") {
+        Ok(dir) => PathBuf::from(dir),
+        Err(_) => {
+            return syn::Error::new_spanned(
+                &path_lit,
+                "CARGO_MANIFEST_DIR not set; cannot resolve index path",
+            )
+            .to_compile_error()
+            .into();
+        }
+    };
+
+    let full_path = manifest_dir.join(&path_str);
+
+    // Read the index file
+    let content = match std::fs::read_to_string(&full_path) {
+        Ok(c) => c,
+        Err(e) => {
+            let msg = format!(
+                "Failed to read index file '{}': {}",
+                full_path.display(),
+                e
+            );
+            return syn::Error::new_spanned(&path_lit, msg)
+                .to_compile_error()
+                .into();
+        }
+    };
+
+    // Parse the index file
+    let index = match textfsm_core::Index::parse_str(&content) {
+        Ok(idx) => idx,
+        Err(e) => {
+            let msg = format!(
+                "Index validation failed for '{}':\n       {}",
+                path_str, e
+            );
+            return syn::Error::new_spanned(&path_lit, msg)
+                .to_compile_error()
+                .into();
+        }
+    };
+
+    // Get the directory containing the index file (templates are relative to this)
+    let template_dir = full_path.parent().unwrap_or(&manifest_dir);
+
+    // Collect all unique template names with their line numbers
+    let mut template_lines: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    for entry in index.entries() {
+        for template in entry.templates() {
+            template_lines
+                .entry(template.to_string())
+                .or_insert(entry.line_num());
+        }
+    }
+
+    // Validate each template
+    let mut errors = Vec::new();
+
+    for (template_name, line_num) in &template_lines {
+        let template_path = template_dir.join(template_name);
+
+        // Read the template file
+        let template_content = match std::fs::read_to_string(&template_path) {
+            Ok(c) => c,
+            Err(e) => {
+                errors.push(format!(
+                    "Template '{}' (index line {}): failed to read: {}",
+                    template_name, line_num, e
+                ));
+                continue;
+            }
+        };
+
+        // Parse and validate the template
+        if let Err(e) = textfsm_core::Template::parse_str(&template_content) {
+            errors.push(format!(
+                "Template '{}' (index line {}): {}",
+                template_name, line_num, e
+            ));
+        }
+    }
+
+    if !errors.is_empty() {
+        let msg = format!(
+            "Index validation failed for '{}':\n\n{}",
+            path_str,
+            errors.join("\n\n")
+        );
+        return syn::Error::new_spanned(&path_lit, msg)
+            .to_compile_error()
+            .into();
+    }
+
+    // Success: expand to nothing
+    TokenStream::from(quote! {})
+}

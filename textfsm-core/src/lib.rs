@@ -33,6 +33,8 @@
 //!   [`Parser::parse_text_into`] to deserialize parsed results directly into
 //!   typed Rust structs.
 
+pub mod clitable;
+
 #[cfg(feature = "serde")]
 pub mod de;
 
@@ -47,6 +49,7 @@ pub use de::{
     ValueDeserializer,
 };
 
+pub use clitable::{CliTable, CliTableError, Index, IndexEntry, Row, TextTable};
 pub use error::{ParseError, TemplateError, TextFsmError};
 pub use parser::{Parser, ValueState};
 pub use template::{Rule, State, Template, ValueDef};
