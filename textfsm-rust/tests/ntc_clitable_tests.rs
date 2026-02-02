@@ -4,18 +4,22 @@
 //! networktocode/ntc-templates repository.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use textfsm_rust::{CliTable, Index};
 
-const NTC_TEMPLATES_PATH: &str = "/home/fabioswartz/code/textfsm/ntc-templates/ntc_templates/templates";
+fn ntc_templates_path() -> Option<PathBuf> {
+    std::env::var("NTC_TEMPLATES_DIR")
+        .ok()
+        .map(|dir| Path::new(&dir).join("ntc_templates/templates"))
+}
 
-fn ntc_index_path() -> std::path::PathBuf {
-    Path::new(NTC_TEMPLATES_PATH).join("index")
+fn ntc_index_path() -> Option<PathBuf> {
+    ntc_templates_path().map(|p| p.join("index"))
 }
 
 fn have_ntc_templates() -> bool {
-    ntc_index_path().exists()
+    ntc_index_path().is_some_and(|p| p.exists())
 }
 
 #[test]
@@ -25,7 +29,7 @@ fn test_parse_ntc_index() {
         return;
     }
 
-    let index = Index::from_file(ntc_index_path()).expect("should parse ntc-templates index");
+    let index = Index::from_file(ntc_index_path().unwrap()).expect("should parse ntc-templates index");
 
     // The index should have many entries
     assert!(index.entries().len() > 500, "ntc-templates should have 500+ entries");
@@ -45,7 +49,7 @@ fn test_ntc_template_matching() {
         return;
     }
 
-    let index = Index::from_file(ntc_index_path()).expect("should parse ntc-templates index");
+    let index = Index::from_file(ntc_index_path().unwrap()).expect("should parse ntc-templates index");
 
     // Test matching various common commands
     let test_cases = vec![
@@ -89,7 +93,7 @@ fn test_ntc_abbreviated_commands() {
         return;
     }
 
-    let index = Index::from_file(ntc_index_path()).expect("should parse ntc-templates index");
+    let index = Index::from_file(ntc_index_path().unwrap()).expect("should parse ntc-templates index");
 
     // Test command abbreviations work
     let test_cases = vec![
@@ -121,7 +125,8 @@ fn test_clitable_with_ntc_templates() {
         return;
     }
 
-    let cli_table = CliTable::new(ntc_index_path(), NTC_TEMPLATES_PATH)
+    let templates_path = ntc_templates_path().unwrap();
+    let cli_table = CliTable::new(ntc_index_path().unwrap(), &templates_path)
         .expect("should create CliTable from ntc-templates");
 
     // Test that find_templates works
@@ -144,7 +149,8 @@ fn test_parse_cisco_show_version() {
         return;
     }
 
-    let cli_table = CliTable::new(ntc_index_path(), NTC_TEMPLATES_PATH)
+    let templates_path = ntc_templates_path().unwrap();
+    let cli_table = CliTable::new(ntc_index_path().unwrap(), &templates_path)
         .expect("should create CliTable from ntc-templates");
 
     // Sample Cisco IOS show version output
@@ -215,7 +221,7 @@ fn test_all_templates_count() {
         return;
     }
 
-    let index = Index::from_file(ntc_index_path()).expect("should parse ntc-templates index");
+    let index = Index::from_file(ntc_index_path().unwrap()).expect("should parse ntc-templates index");
     let all_templates = index.all_templates();
 
     eprintln!("ntc-templates has {} unique templates", all_templates.len());

@@ -90,9 +90,9 @@ fn parse_args() -> Args {
     }
 
     Args {
-        ntc_templates_dir: ntc_templates_dir.unwrap_or_else(|| {
-            PathBuf::from("/home/fabioswartz/code/textfsm/ntc-templates")
-        }),
+        ntc_templates_dir: ntc_templates_dir
+            .or_else(|| std::env::var("NTC_TEMPLATES_DIR").ok().map(PathBuf::from))
+            .expect("--ntc-templates or NTC_TEMPLATES_DIR environment variable is required"),
         output_file,
         verbose,
     }
