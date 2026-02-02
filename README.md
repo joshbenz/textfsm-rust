@@ -198,8 +198,7 @@ missing required 'Start' state
 - [x] Compile-time template validation macros
 - [x] Serde deserialization for parsed results
 - [ ] CliTable - index-based template selection by command/platform
-- [ ] Template linting and suggestions
-- [ ] Performance benchmarks vs Python implementation
+
 
 ## Known Limitations
 
