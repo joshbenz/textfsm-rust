@@ -111,7 +111,7 @@ Enable the `serde` feature to deserialize parsed results directly into typed Rus
 
 ```toml
 [dependencies]
-textfsm-rust = { version = "0.1", features = ["serde"] }
+textfsm-rust = { version = "0.3", features = ["serde"] }
 ```
 
 ```rust
