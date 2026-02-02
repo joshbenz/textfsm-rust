@@ -102,7 +102,7 @@
 pub use textfsm_core::*;
 
 // Re-export macros from textfsm-macros
-pub use textfsm_macros::{validate_template, validate_templates};
+pub use textfsm_macros::{validate_index, validate_template, validate_templates};
 
 // Re-export serde's Deserialize trait when serde feature is enabled
 #[cfg(feature = "serde")]

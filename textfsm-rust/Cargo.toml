@@ -35,3 +35,15 @@ required-features = ["serde"]
 [[example]]
 name = "test_ntc_templates"
 required-features = ["serde"]
+
+[[example]]
+name = "test_clitable_ntc"
+required-features = ["serde"]
+
+[[example]]
+name = "clitable_usage"
+required-features = ["serde"]
+
+[[example]]
+name = "comprehensive_ntc_test"
+required-features = ["serde"]
