@@ -53,43 +53,44 @@ impl ValueDef {
         let pattern = rest[regex_start..].trim();
 
         // Parse the part before regex for options and name
-        let before_parts: Vec<&str> = before_regex.split_whitespace().collect();
+        let mut parts = before_regex.split_whitespace();
+        let first = parts.next();
+        let second = parts.next();
+        let third = parts.next();
 
-        let (options, name) = match before_parts.len() {
-            0 => {
+        let (options, name) = match (first, second, third) {
+            // missing name
+            (None, _, _) => {
                 return Err(TemplateError::InvalidValue {
                     line: line_num,
                     message: "missing value name".into(),
-                })
+                });
             }
-            1 => {
-                // Just a name, no options
-                (HashSet::new(), before_parts[0].to_string())
-            }
-            2 => {
-                // Could be "Options Name" - check if first part looks like options
+            // just name, no options
+            (Some(name), None, _) => (HashSet::new(), name.to_string()),
+            // names + options
+            (Some(opts), Some(name), None) => {
                 // Options contain commas or are valid option names
-                if before_parts[0].contains(',')
-                    || ValueOption::parse(before_parts[0]).is_some()
-                {
-                    let opts = Self::parse_options(before_parts[0], line_num)?;
-                    (opts, before_parts[1].to_string())
+                if opts.contains(',') || ValueOption::parse(opts).is_some() {
+                    let options = Self::parse_options(opts, line_num)?;
+                    (options, name.to_string())
                 } else {
                     // First part is not a valid option, error
                     return Err(TemplateError::InvalidValue {
                         line: line_num,
                         message: format!(
                             "invalid format - expected 'Value [Options] Name (regex)', got unknown token '{}'",
-                            before_parts[0]
+                            opts
                         ),
                     });
                 }
             }
-            _ => {
+            // too many tokens
+            (Some(_), Some(_), Some(_)) => {
                 return Err(TemplateError::InvalidValue {
                     line: line_num,
                     message: "too many tokens before regex pattern".into(),
-                })
+                });
             }
         };
 
@@ -97,7 +98,11 @@ impl ValueDef {
         if name.len() > Self::MAX_NAME_LEN {
             return Err(TemplateError::InvalidValue {
                 line: line_num,
-                message: format!("name '{}' exceeds maximum length of {}", name, Self::MAX_NAME_LEN),
+                message: format!(
+                    "name '{}' exceeds maximum length of {}",
+                    name,
+                    Self::MAX_NAME_LEN
+                ),
             });
         }
 
@@ -161,12 +166,10 @@ impl ValueDef {
     fn parse_options(opts_str: &str, _line_num: usize) -> Result<ValueOptions, TemplateError> {
         let mut options = HashSet::new();
 
+        // Note that the python implementation strictly requires no spaces between
+        // commas in the options. It must be "Required,Filldown" not "Required, Filldown"
         for opt_name in opts_str.split(',') {
             let opt_name = opt_name.trim();
-            if opt_name.is_empty() {
-                continue;
-            }
-
             let opt = ValueOption::parse(opt_name)
                 .ok_or_else(|| TemplateError::UnknownOption(opt_name.into()))?;
 
