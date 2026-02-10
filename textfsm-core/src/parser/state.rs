@@ -102,6 +102,26 @@ impl ValueState {
         }
     }
 
+    /// Assign None (for unmatched optional capture groups).
+    ///
+    /// Matches Python's behavior: when a named group exists in a rule's regex
+    /// but the group didn't participate in the match (optional group), Python's
+    /// `groupdict()` yields `None` for that key, and `AssignVar(None)` is called,
+    /// which clears the current value and updates the Filldown cache.
+    ///
+    /// Without this, stale Filldown values persist across records when an optional
+    /// group stops matching.
+    pub fn assign_none(&mut self) {
+        if self.def.has_option(ValueOption::List) {
+            // Python doesn't append None to lists for unmatched optionals
+            return;
+        }
+        self.current = Value::Empty;
+        if self.def.has_option(ValueOption::Filldown) {
+            self.filldown_cache = Some(Value::Empty);
+        }
+    }
+
     /// Clear value (respects Filldown).
     pub fn clear(&mut self) {
         if self.def.has_option(ValueOption::Filldown) {
@@ -224,5 +244,56 @@ mod tests {
         let mut results = Vec::new();
         state.assign("value".to_string(), &mut results);
         assert!(state.satisfies_required()); // Has value, should pass
+    }
+
+    #[test]
+    fn test_assign_none_clears_value() {
+        let def = make_def("Test", &[]);
+        let mut state = ValueState::new(def, 0);
+        let mut results = Vec::new();
+
+        state.assign("hello".to_string(), &mut results);
+        assert_eq!(state.current(), &Value::Single("hello".into()));
+
+        state.assign_none();
+        assert_eq!(state.current(), &Value::Empty);
+    }
+
+    #[test]
+    fn test_assign_none_clears_filldown_cache() {
+        let def = make_def("Test", &[ValueOption::Filldown]);
+        let mut state = ValueState::new(def, 0);
+        let mut results = Vec::new();
+
+        // Assign a value — fills the Filldown cache
+        state.assign("cached".to_string(), &mut results);
+        assert_eq!(state.current(), &Value::Single("cached".into()));
+
+        // Clear should restore from cache
+        state.clear();
+        assert_eq!(state.current(), &Value::Single("cached".into()));
+
+        // assign_none should clear the cache too
+        state.assign_none();
+        assert_eq!(state.current(), &Value::Empty);
+
+        // Now clear should NOT restore (cache was cleared)
+        state.clear();
+        assert_eq!(state.current(), &Value::Empty);
+    }
+
+    #[test]
+    fn test_assign_none_skips_list() {
+        let def = make_def("Items", &[ValueOption::List]);
+        let mut state = ValueState::new(def, 0);
+        let mut results = Vec::new();
+
+        state.assign("one".to_string(), &mut results);
+        // assign_none should not affect List values
+        state.assign_none();
+        match state.current() {
+            Value::List(items) => assert_eq!(items.len(), 1),
+            _ => panic!("Expected List value"),
+        }
     }
 }

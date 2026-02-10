@@ -2,9 +2,37 @@
 
 use fancy_regex::Regex;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use crate::error::TemplateError;
 use crate::types::{LineOp, RecordOp, Transition};
+
+use super::value::normalize_pattern;
+
+// Splits a rule line into match pattern and action by finding the last `\s->` delimiter.
+// Note that this pattern enforces a space before the arrow. I suspect this is because
+// the arrow could be part of the regex. A space is used as a delimmter.
+static MATCH_ACTION: LazyLock<fancy_regex::Regex> =
+    LazyLock::new(|| fancy_regex::Regex::new(r"(?P<match>.*)(\s->(?P<action>.*))").unwrap());
+
+/// Matches LineOp[.RecordOp] [NewState]
+static ACTION_RE: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
+    fancy_regex::Regex::new(
+          r#"\s+(?P<ln_op>Continue|Next|Error)(\.(?P<rec_op>Clear|Clearall|Record|NoRecord))?(\s+(?P<new_state>\w+|".*"))?$"#
+      ).unwrap()
+});
+
+/// Matches RecordOp [NewState]
+static ACTION2_RE: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
+    fancy_regex::Regex::new(
+        r#"\s+(?P<rec_op>Clear|Clearall|Record|NoRecord)(\s+(?P<new_state>\w+|".*"))?$"#,
+    )
+    .unwrap()
+});
+
+/// Matches optional [NewState] only
+static ACTION3_RE: LazyLock<fancy_regex::Regex> =
+    LazyLock::new(|| fancy_regex::Regex::new(r#"(\s+(?P<new_state>\w+|".*"))?$"#).unwrap());
 
 /// A rule within a state.
 #[derive(Debug, Clone)]
@@ -42,26 +70,42 @@ impl Rule {
         line_num: usize,
         value_templates: &HashMap<String, String>,
     ) -> Result<Self, TemplateError> {
-        let trimmed = line.trim();
-
-        if !trimmed.starts_with('^') {
-            return Err(TemplateError::InvalidRule {
+        // Google's implementation enforces spacing with 1 or 2 white spaces or a tab
+        if !line.starts_with(" ^") && !line.starts_with("  ^") && !line.starts_with("\t^") {
+            return Err(TemplateError::InvalidValue {
                 line: line_num,
-                message: "rule must start with '^'".into(),
+                message: "Rule must be indented with 1 or spaces or a tab and start with '^'"
+                    .into(),
             });
         }
+        let trimmed = line.trim();
 
-        // Split on " -> " to separate pattern from action
-        let (match_pattern, action_str) = if let Some(idx) = trimmed.find(" -> ") {
-            (&trimmed[..idx], Some(&trimmed[idx + 4..]))
-        } else {
-            (trimmed, None)
+        let (match_pattern, action_str) = match MATCH_ACTION.captures(trimmed) {
+            Ok(Some(caps)) => {
+                // If the regex matches, match and action are guaranteed to exist,
+                // so okay to call unwrap()
+                let pattern = caps.name("match").unwrap().as_str();
+                let action = caps.name("action").unwrap().as_str();
+                (pattern, Some(action))
+            }
+            _ => (trimmed, None),
         };
 
         // Substitute ${var} with named capture patterns
         let regex_pattern = Self::substitute_variables(match_pattern, value_templates, line_num)?;
 
-        // Compile regex
+        // Normalize regex for Python-to-Rust compatibility.
+        //
+        // Two normalizations are applied:
+        //
+        // 1. `\<` and `\>` → literal `<` and `>`. Python's `re` treats these as
+        //    literal characters (unrecognized escapes). fancy-regex treats them as
+        //    word boundary assertions, which silently changes matching behavior.
+        //
+        // 2. Quantifiers on lookaround groups (e.g. `(?<=x)+`) are stripped.
+        //    Python ignores them silently; fancy-regex rejects them as invalid.
+        let regex_pattern = normalize_pattern(&regex_pattern);
+
         let regex = Regex::new(&regex_pattern).map_err(|e| TemplateError::InvalidRegex {
             pattern: regex_pattern.clone(),
             message: e.to_string(),
@@ -69,12 +113,16 @@ impl Rule {
 
         // Parse action if present
         let (line_op, record_op, transition) = if let Some(action) = action_str {
-            Self::parse_action(action.trim(), line_num)?
+            Self::parse_action(action, line_num)?
         } else {
-            (LineOp::default(), RecordOp::default(), Transition::default())
+            (
+                LineOp::default(),
+                RecordOp::default(),
+                Transition::default(),
+            )
         };
 
-        // Validate: Continue cannot have state transition
+        // Continue cannot have state transition
         if line_op == LineOp::Continue && !matches!(transition, Transition::Stay) {
             return Err(TemplateError::ContinueWithTransition(line_num));
         }
@@ -90,38 +138,41 @@ impl Rule {
         })
     }
 
+    // Python also supports bare $VarName via string.Template, but all
+    // real-world templates use ${VarName}. We only support the braced form.
+    // Bare $ is ambiguos in practice becuase in regex $ means end-of-line
     fn substitute_variables(
         pattern: &str,
         templates: &HashMap<String, String>,
         line_num: usize,
     ) -> Result<String, TemplateError> {
-        let mut result = pattern.to_string();
+        let mut result = String::with_capacity(pattern.len());
+        let mut rest = pattern;
 
-        // Find all ${var} patterns using a simple approach
-        // We'll iterate and replace each one
-        while let Some(start) = result.find("${") {
-            let end = match result[start..].find('}') {
-                Some(i) => start + i,
-                None => {
-                    return Err(TemplateError::InvalidRule {
-                        line: line_num,
-                        message: "unclosed variable substitution".into(),
-                    })
-                }
-            };
+        while let Some(start) = rest.find("${") {
+            result.push_str(&rest[..start]);
 
-            let var_name = &result[start + 2..end];
-
-            let template = templates.get(var_name).ok_or_else(|| {
-                TemplateError::InvalidSubstitution {
+            let after_dollar = &rest[start + 2..];
+            let end = after_dollar
+                .find('}')
+                .ok_or_else(|| TemplateError::InvalidRule {
                     line: line_num,
-                    message: format!("unknown variable '{}'", var_name),
-                }
-            })?;
+                    message: "unclosed variable substitution".into(),
+                })?;
+            let var_name = &after_dollar[..end];
+            let template =
+                templates
+                    .get(var_name)
+                    .ok_or_else(|| TemplateError::InvalidSubstitution {
+                        line: line_num,
+                        message: format!("unknown variable '{}'", var_name),
+                    })?;
 
-            result = format!("{}{}{}", &result[..start], template, &result[end + 1..]);
+            result.push_str(template);
+            rest = &after_dollar[end + 1..];
         }
 
+        result.push_str(rest);
         Ok(result)
     }
 
@@ -130,58 +181,41 @@ impl Rule {
         line_num: usize,
     ) -> Result<(LineOp, RecordOp, Transition), TemplateError> {
         if action.is_empty() {
-            return Ok((LineOp::default(), RecordOp::default(), Transition::default()));
+            return Ok((
+                LineOp::default(),
+                RecordOp::default(),
+                Transition::default(),
+            ));
         }
 
-        let parts: Vec<&str> = action.split_whitespace().collect();
+        // Try ACTION_RE: LineOp[.RecordOp] [NewState]
+        // Then ACTION2_RE: RecordOp [NewState]
+        // Then ACTION3_RE: [NewState]
+        let caps = ACTION_RE
+            .captures(action)
+            .ok()
+            .flatten()
+            .or_else(|| ACTION2_RE.captures(action).ok().flatten())
+            .or_else(|| ACTION3_RE.captures(action).ok().flatten())
+            .ok_or_else(|| TemplateError::InvalidRule {
+                line: line_num,
+                message: format!("badly formatted action '{}'", action),
+            })?;
 
-        let mut line_op = LineOp::default();
-        let mut record_op = RecordOp::default();
-        let mut transition = Transition::default();
-        let mut idx = 0;
+        let line_op = match caps.name("ln_op").map(|m| m.as_str()) {
+            Some(s) => Self::parse_line_op(s, line_num)?,
+            None => LineOp::default(),
+        };
 
-        if idx < parts.len() {
-            let first = parts[idx];
+        let record_op = match caps.name("rec_op").map(|m| m.as_str()) {
+            Some(s) => Self::parse_record_op(s, line_num)?,
+            None => RecordOp::default(),
+        };
 
-            // Check for compound operator: LineOp.RecordOp
-            if let Some((line_part, record_part)) = first.split_once('.') {
-                line_op = Self::parse_line_op(line_part, line_num)?;
-                record_op = Self::parse_record_op(record_part, line_num)?;
-                idx += 1;
-            } else if let Some(op) = Self::try_parse_line_op(first) {
-                line_op = op;
-                idx += 1;
-
-                // Special case: Error with quoted message
-                // e.g., Error "LINE NOT FOUND" - the message is not a state
-                if line_op == LineOp::Error && idx < parts.len() {
-                    let rest = parts[idx..].join(" ");
-                    if let Some(stripped) = rest.strip_prefix('"') {
-                        // Extract quoted error message
-                        if let Some(end_quote) = stripped.find('"') {
-                            let message = stripped[..end_quote].to_string();
-                            transition = Transition::State(message);
-                        } else {
-                            // Unterminated quote, take the rest as message
-                            transition = Transition::State(rest.trim_matches('"').to_string());
-                        }
-                        return Ok((line_op, record_op, transition));
-                    }
-                }
-            } else if let Some(op) = Self::try_parse_record_op(first) {
-                record_op = op;
-                idx += 1;
-            } else {
-                // Must be a state name
-                transition = Self::parse_transition(first);
-                idx += 1;
-            }
-        }
-
-        // Parse second part if present (should be state name)
-        if idx < parts.len() && matches!(transition, Transition::Stay) {
-            transition = Self::parse_transition(parts[idx]);
-        }
+        let transition = match caps.name("new_state").map(|m| m.as_str()) {
+            Some(s) => Self::parse_transition(s),
+            None => Transition::default(),
+        };
 
         Ok((line_op, record_op, transition))
     }
@@ -291,7 +325,7 @@ mod tests {
 
     #[test]
     fn test_parse_simple_rule() {
-        let r = Rule::parse("^Interface: (\\S+)", 1, &empty_templates()).unwrap();
+        let r = Rule::parse(" ^Interface: (\\S+)", 1, &empty_templates()).unwrap();
         assert_eq!(r.match_pattern, "^Interface: (\\S+)");
         assert_eq!(r.line_op, LineOp::Next);
         assert_eq!(r.record_op, RecordOp::NoRecord);
@@ -300,21 +334,21 @@ mod tests {
 
     #[test]
     fn test_parse_rule_with_record() {
-        let r = Rule::parse("^End -> Record", 1, &empty_templates()).unwrap();
+        let r = Rule::parse(" ^End -> Record", 1, &empty_templates()).unwrap();
         assert_eq!(r.line_op, LineOp::Next);
         assert_eq!(r.record_op, RecordOp::Record);
     }
 
     #[test]
     fn test_parse_rule_with_compound_action() {
-        let r = Rule::parse("^Line -> Next.Record", 1, &empty_templates()).unwrap();
+        let r = Rule::parse(" ^Line -> Next.Record", 1, &empty_templates()).unwrap();
         assert_eq!(r.line_op, LineOp::Next);
         assert_eq!(r.record_op, RecordOp::Record);
     }
 
     #[test]
     fn test_parse_rule_with_state_transition() {
-        let r = Rule::parse("^Start -> Continue.Record NextState", 1, &empty_templates());
+        let r = Rule::parse(" ^Start -> Continue.Record NextState", 1, &empty_templates());
         // Continue with state transition should fail
         assert!(matches!(r, Err(TemplateError::ContinueWithTransition(_))));
     }
@@ -322,7 +356,7 @@ mod tests {
     #[test]
     fn test_parse_rule_with_variable_substitution() {
         let templates = sample_templates();
-        let r = Rule::parse("^Interface: ${Interface} is ${Status}", 1, &templates).unwrap();
+        let r = Rule::parse(" ^Interface: ${Interface} is ${Status}", 1, &templates).unwrap();
         assert!(r.regex_pattern.contains("(?P<Interface>"));
         assert!(r.regex_pattern.contains("(?P<Status>"));
     }

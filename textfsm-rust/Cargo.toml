@@ -52,3 +52,7 @@ required-features = ["serde"]
 [[example]]
 name = "test_clitable"
 required-features = ["serde"]
+
+[[example]]
+name = "strict_ntc_test"
+required-features = ["serde"]

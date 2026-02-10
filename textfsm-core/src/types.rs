@@ -43,10 +43,10 @@ pub enum Transition {
     /// Jump to named state.
     State(String),
 
-    /// Terminate parsing immediately.
+    /// Terminate parsing immediately. This fires an implicit record.
     End,
 
-    /// EOF state (suppress implicit record on end of input).
+    /// EOF state (suppress implicit record on end of input) and terminate parsing.
     Eof,
 }
 

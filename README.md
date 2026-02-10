@@ -8,7 +8,7 @@ TextFSM is a template-based state machine originally developed by Google for par
 
 ## Features
 
-- **Battle-tested compatibility** - 98.5% pass rate against the [ntc-templates](https://github.com/networktocode/ntc-templates) test suite (1612/1637 tests)
+- **Battle-tested compatibility** - 97.51% strict pass rate against [ntc-templates](https://github.com/networktocode/ntc-templates) (1762/1807 tests), matching Python's TextFSM exactly
 - **Compile-time template validation** - Catch template errors at compile time with proc macros, not at runtime
 - **Serde integration** - Deserialize parsed results directly into typed Rust structs
 - **Thread-safe design** - `Template` and `CliTable` are `Send + Sync`; share across threads with zero overhead
@@ -231,43 +231,44 @@ missing required 'Start' state
 
 
 
-## Known Limitations
+## NTC Templates Compatibility
 
-### Compatibility with Python TextFSM
+This implementation is tested against the full [ntc-templates](https://github.com/networktocode/ntc-templates) test suite using a strict, field-by-field comparison harness. The Rust implementation matches Google's Python TextFSM exactly:
 
-This implementation achieves **98.5% compatibility** with ntc-templates (1612/1637 tests passing for direct template parsing). The remaining differences are documented below.
+| | Python TextFSM | Rust textfsm-rs |
+|---|---|---|
+| Test Cases | 1807 | 1807 |
+| Passed | 1762 | 1762 |
+| Failed | 45 | 45 |
+| Errors | 0 | 0 |
+| **Pass Rate** | **97.51%** | **97.51%** |
 
-#### Empty List Handling
+The same 45 tests fail in both implementations -- all are test data issues in the ntc-templates repository (YAML expects `"None"` strings in lists, or references columns not defined in templates), not parser bugs.
 
-When a `Value List` field is defined but never matches any input:
+These results were produced by two equivalent strict test harnesses included in this repository:
 
-| Implementation | Output | Example |
-|----------------|--------|---------|
-| Python TextFSM | `["None"]` | List with literal string "None" |
-| Rust TextFSM | `[]` | Empty list |
+- **Python baseline**: [`tests/python_ntc_harness.py`](tests/python_ntc_harness.py) -- runs all ntc-templates test cases through Google's [Python TextFSM](https://github.com/google/textfsm) and performs strict field-by-field comparison against the expected YAML output.
+- **Rust harness**: [`textfsm-rust/examples/strict_ntc_test.rs`](textfsm-rust/examples/strict_ntc_test.rs) -- runs the same test cases through textfsm-rs with identical discovery and comparison logic.
 
-This affects ~14 ntc-templates tests.
+Both harnesses discover test cases the same way (walking the `tests/{platform}/{command}/` directory structure), derive the template from the directory path, and compare parsed results against the YAML expected output with the same normalization rules. You can run them yourself:
 
-**Workaround:** Check for empty lists in your code rather than checking for `["None"]`.
+```bash
+# Python (requires PyYAML)
+python3 tests/python_ntc_harness.py /path/to/ntc-templates --textfsm-path /path/to/textfsm
 
-#### Regex: Quantified Lookbehinds
-
-The `fancy-regex` crate doesn't support quantifiers directly after lookbehinds:
-
+# Rust
+cargo run --example strict_ntc_test --features serde -- /path/to/ntc-templates
 ```
-# This pattern in cisco_ios_show_access-list.textfsm fails:
-(?<=[^()\s])+
 
-# Error: "Target of repeat operator is invalid"
-```
+### Known Differences
 
-This is a limitation of the regex engine, not our implementation. The pattern itself is arguably malformed (lookbehinds shouldn't be quantified). This affects 3 ntc-templates tests.
+While the pass/fail classification is identical, there is one minor behavioral difference in how empty list values are represented:
 
-### Test Results
+| Scenario | Python TextFSM | Rust textfsm-rs |
+|----------|---------------|-----------------|
+| List value with no matches | `[""]` (list with empty string) | `[]` (empty list) |
 
-**Direct Template Parsing: 98.5% (1612/1637 tests)**
-
-Most failures are in edge cases for specific vendors (huawei_vrp, fortinet). Core functionality for Cisco IOS/NXOS/ASA, Arista EOS, and Juniper works reliably.
+This does not affect the pass rate since both representations fail against YAML test data that expects `["None"]`.
 
 ## License
 

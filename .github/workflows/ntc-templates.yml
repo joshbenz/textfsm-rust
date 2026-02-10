@@ -7,7 +7,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  REQUIRED_PASS_RATE: 98
+  # The strict harness matches Python TextFSM at 97.51%.
+  # The 45 failures are ntc-templates test data issues, not parser bugs.
+  REQUIRED_PASS_RATE: 97
 
 jobs:
   test-ntc-templates:
@@ -30,54 +32,66 @@ jobs:
       - name: Build
         run: cargo build --release --features serde
 
-      - name: Run ntc-templates tests (parallel)
+      - name: Run strict ntc-templates tests
         id: test
         run: |
-          cargo run --release --features serde --example test_ntc_templates -- \
-            --templates /tmp/ntc-templates/ntc_templates/templates \
-            --tests /tmp/ntc-templates/tests \
-            --output results.json
+          # Run the strict harness (exits non-zero on failures, but we
+          # handle pass-rate gating ourselves so we capture output first).
+          cargo run --release --features serde --example strict_ntc_test -- \
+            /tmp/ntc-templates 2>&1 | tee strict_results.txt || true
 
-          # Parse results
-          TOTAL=$(jq '.total' results.json)
-          PASSED=$(jq '.passed' results.json)
-          FAILED=$(jq '.failed' results.json)
-          PASS_RATE=$(jq '.pass_rate' results.json)
+          # Parse metrics from the harness output
+          TOTAL=$(grep '^Total:' strict_results.txt | awk '{print $2}')
+          PASSED=$(grep '^Passed:' strict_results.txt | awk '{print $2}')
+          FAILED=$(grep '^Failed:' strict_results.txt | awk '{print $2}')
+          ERRORS=$(grep '^Errors:' strict_results.txt | awk '{print $2}')
+          PASS_RATE=$(grep '^Pass Rate:' strict_results.txt | awk '{print $3}' | tr -d '%')
 
-          echo "total=$TOTAL" >> $GITHUB_OUTPUT
-          echo "passed=$PASSED" >> $GITHUB_OUTPUT
-          echo "failed=$FAILED" >> $GITHUB_OUTPUT
-          echo "pass_rate=$PASS_RATE" >> $GITHUB_OUTPUT
+          echo "total=$TOTAL" >> "$GITHUB_OUTPUT"
+          echo "passed=$PASSED" >> "$GITHUB_OUTPUT"
+          echo "failed=$FAILED" >> "$GITHUB_OUTPUT"
+          echo "errors=$ERRORS" >> "$GITHUB_OUTPUT"
+          echo "pass_rate=$PASS_RATE" >> "$GITHUB_OUTPUT"
 
-          echo "## ntc-templates Test Results" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Metric | Value |" >> $GITHUB_STEP_SUMMARY
-          echo "|--------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| Total | $TOTAL |" >> $GITHUB_STEP_SUMMARY
-          echo "| Passed | $PASSED |" >> $GITHUB_STEP_SUMMARY
-          echo "| Failed | $FAILED |" >> $GITHUB_STEP_SUMMARY
-          echo "| Pass Rate | ${PASS_RATE}% |" >> $GITHUB_STEP_SUMMARY
-          echo "| Required | ${REQUIRED_PASS_RATE}% |" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## Strict ntc-templates Test Results"
+            echo ""
+            echo "| Metric | Value |"
+            echo "|--------|-------|"
+            echo "| Total | $TOTAL |"
+            echo "| Passed | $PASSED |"
+            echo "| Failed | $FAILED |"
+            echo "| Errors | $ERRORS |"
+            echo "| Pass Rate | ${PASS_RATE}% |"
+            echo "| Required | ${REQUIRED_PASS_RATE}% |"
+            echo "| Python TextFSM baseline | 97.51% (1762/1807) |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check pass rate
         env:
           PASS_RATE: ${{ steps.test.outputs.pass_rate }}
+          ERRORS: ${{ steps.test.outputs.errors }}
         run: |
           PASS_RATE_INT=${PASS_RATE%.*}
+
+          if [ "$ERRORS" -gt 0 ]; then
+            echo "::error::$ERRORS template parse/runtime errors detected"
+            exit 1
+          fi
 
           if [ "$PASS_RATE_INT" -lt "$REQUIRED_PASS_RATE" ]; then
             echo "::error::Pass rate ${PASS_RATE}% is below required ${REQUIRED_PASS_RATE}%"
             exit 1
           fi
 
-          echo "::notice::Pass rate ${PASS_RATE}% meets required ${REQUIRED_PASS_RATE}%"
+          echo "::notice::Pass rate ${PASS_RATE}% meets required ${REQUIRED_PASS_RATE}% (Python baseline: 97.51%)"
 
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ntc-templates-direct-results
-          path: results.json
+          name: ntc-templates-strict-results
+          path: strict_results.txt
 
   test-clitable:
     runs-on: ubuntu-latest
