@@ -2,11 +2,14 @@
 
 use std::collections::HashMap;
 use std::io::BufRead;
-
-use fancy_regex::Regex;
+use std::sync::LazyLock;
 
 use super::{Rule, State, Template, ValueDef};
 use crate::error::TemplateError;
+use crate::types::{LineOp, Transition};
+
+static COMMENT_RE: LazyLock<fancy_regex::Regex> =
+    LazyLock::new(|| fancy_regex::Regex::new(r"^\s*#").unwrap());
 
 /// Parse phase during template processing.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -17,8 +20,6 @@ enum ParsePhase {
 
 /// Parse a template from a reader.
 pub fn parse_template<R: BufRead>(reader: R) -> Result<Template, TemplateError> {
-    let comment_regex = Regex::new(r"^\s*#").unwrap();
-
     let mut values: Vec<ValueDef> = Vec::new();
     let mut value_templates: HashMap<String, String> = HashMap::new();
     let mut states: HashMap<String, State> = HashMap::new();
@@ -35,27 +36,23 @@ pub fn parse_template<R: BufRead>(reader: R) -> Result<Template, TemplateError> 
             message: e.to_string(),
         })?;
 
-        let trimmed = line.trim_end();
+        let end_trimmed = line.trim_end();
 
         // Skip comments
-        if comment_regex.is_match(trimmed).unwrap_or(false) {
+        if COMMENT_RE.is_match(end_trimmed).unwrap_or(false) {
             continue;
         }
 
         match phase {
             ParsePhase::Values => {
-                // Blank line signifies end of value definitions
-                if trimmed.is_empty() {
-                    if values.is_empty() {
-                        // Keep looking for values
-                        continue;
-                    }
+                if end_trimmed.is_empty() {
+                    // First blank line ends the Value parsing section
                     phase = ParsePhase::States;
                     continue;
                 }
 
-                if trimmed.starts_with("Value ") {
-                    let value = ValueDef::parse(trimmed, line_num)?;
+                if end_trimmed.starts_with("Value ") {
+                    let value = ValueDef::parse(end_trimmed, line_num)?;
 
                     // Check for duplicate names
                     if value_templates.contains_key(&value.name) {
@@ -64,17 +61,17 @@ pub fn parse_template<R: BufRead>(reader: R) -> Result<Template, TemplateError> 
 
                     value_templates.insert(value.name.clone(), value.template_pattern.clone());
                     values.push(value);
-                } else if !values.is_empty() {
-                    // Non-value line after values started
+                } else if values.is_empty() {
+                    return Err(TemplateError::NoValues);
+                } else {
                     return Err(TemplateError::ExpectedBlankLine(line_num));
                 }
-                // Ignore other lines before first Value
             }
 
             ParsePhase::States => {
                 // For state parsing, we need both the original line (for indentation check)
                 // and the fully trimmed version (for content check)
-                let fully_trimmed = trimmed.trim();
+                let fully_trimmed = end_trimmed.trim();
 
                 if fully_trimmed.is_empty() {
                     // Blank line ends current state
@@ -86,15 +83,15 @@ pub fn parse_template<R: BufRead>(reader: R) -> Result<Template, TemplateError> 
                 let is_rule = line.starts_with(' ') || line.starts_with('\t');
 
                 if is_rule && fully_trimmed.starts_with('^') {
-                    // This is a rule
-                    let state_name = current_state.as_ref().ok_or_else(|| {
-                        TemplateError::InvalidRule {
-                            line: line_num,
-                            message: "rule found outside of state".into(),
-                        }
-                    })?;
+                    let state_name =
+                        current_state
+                            .as_ref()
+                            .ok_or_else(|| TemplateError::InvalidRule {
+                                line: line_num,
+                                message: "rule found outside of state".into(),
+                            })?;
 
-                    let rule = Rule::parse(fully_trimmed, line_num, &value_templates)?;
+                    let rule = Rule::parse(end_trimmed, line_num, &value_templates)?;
 
                     states
                         .get_mut(state_name)
@@ -155,11 +152,11 @@ pub fn parse_template<R: BufRead>(reader: R) -> Result<Template, TemplateError> 
     for state in states.values() {
         for rule in &state.rules {
             // Error actions store their message in transition, not a real state
-            if rule.line_op == crate::types::LineOp::Error {
+            if rule.line_op == LineOp::Error {
                 continue;
             }
 
-            if let crate::types::Transition::State(ref target) = rule.transition
+            if let Transition::State(ref target) = rule.transition
                 && target != "End"
                 && target != "EOF"
                 && !states.contains_key(target)
@@ -191,8 +188,7 @@ mod tests {
 
     #[test]
     fn test_parse_simple_template() {
-        let template_str = r#"
-Value Interface (\S+)
+        let template_str = r#"Value Interface (\S+)
 Value Status (up|down)
 
 Start
@@ -210,8 +206,7 @@ Start
 
     #[test]
     fn test_missing_start_state() {
-        let template_str = r#"
-Value Interface (\S+)
+        let template_str = r#"Value Interface (\S+)
 
 NotStart
   ^Interface: ${Interface}
@@ -223,8 +218,7 @@ NotStart
 
     #[test]
     fn test_no_values() {
-        let template_str = r#"
-Start
+        let template_str = r#"Start
   ^Something
 "#;
 
@@ -234,8 +228,7 @@ Start
 
     #[test]
     fn test_undefined_state() {
-        let template_str = r#"
-Value Test (\S+)
+        let template_str = r#"Value Test (\S+)
 
 Start
   ^Test -> NonExistent

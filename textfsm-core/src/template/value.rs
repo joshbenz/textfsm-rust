@@ -94,7 +94,6 @@ impl ValueDef {
             }
         };
 
-        // Validate name length
         if name.len() > Self::MAX_NAME_LEN {
             return Err(TemplateError::InvalidValue {
                 line: line_num,
@@ -106,7 +105,6 @@ impl ValueDef {
             });
         }
 
-        // Validate name is alphanumeric/underscore
         if !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
             return Err(TemplateError::InvalidValue {
                 line: line_num,
@@ -114,7 +112,6 @@ impl ValueDef {
             });
         }
 
-        // Validate regex is wrapped in parentheses
         if !pattern.starts_with('(') || !pattern.ends_with(')') {
             return Err(TemplateError::InvalidValue {
                 line: line_num,
@@ -122,7 +119,6 @@ impl ValueDef {
             });
         }
 
-        // Check for escaped closing paren (invalid)
         if pattern.ends_with("\\)") {
             return Err(TemplateError::InvalidValue {
                 line: line_num,
@@ -130,12 +126,9 @@ impl ValueDef {
             });
         }
 
-        // Normalize pattern: convert Python-style \< and \> to literal < and >
-        // In Python's re, \< is not a valid escape so it's treated as literal <
-        // In Rust's regex/fancy-regex, \< is a word boundary, so we need to convert
-        let pattern = Self::normalize_pattern(pattern);
+        // Normalize pattern for Python-to-Rust regex compatibility
+        let pattern = normalize_pattern(pattern);
 
-        // Validate the regex compiles
         Regex::new(&pattern).map_err(|e| TemplateError::InvalidRegex {
             pattern: pattern.to_string(),
             message: e.to_string(),
@@ -186,29 +179,165 @@ impl ValueDef {
         self.options.contains(&opt)
     }
 
-    /// Normalize a regex pattern for Rust compatibility.
-    ///
-    /// Python's re module treats `\<` and `\>` as literal `<` and `>` since they're
-    /// not valid escape sequences. In Rust's regex/fancy-regex, `\<` and `\>` are
-    /// word boundary assertions. This function converts them to literal characters.
-    fn normalize_pattern(pattern: &str) -> String {
-        let mut result = String::with_capacity(pattern.len());
-        let mut chars = pattern.chars().peekable();
+}
 
-        while let Some(c) = chars.next() {
-            if c == '\\'
-                && let Some(&next) = chars.peek()
-                && (next == '<' || next == '>')
-            {
-                // Convert \< to < and \> to >
-                result.push(chars.next().unwrap());
+/// Normalize a regex pattern for Python-to-Rust compatibility.
+///
+/// Python's `re` module is more lenient than Rust's `fancy-regex` in two
+/// specific ways that affect real-world TextFSM templates:
+///
+/// ## 1. Backslash angle brackets
+///
+/// Python treats `\<` and `\>` as literal `<` and `>` because they are not
+/// recognized escape sequences. Rust's fancy-regex treats them as word
+/// boundary assertions (GNU-style `\<` = start-of-word, `\>` = end-of-word).
+///
+/// ## 2. Quantifiers on lookaround assertions
+///
+/// Lookaround assertions (`(?<=...)`, `(?<!...)`, `(?=...)`, `(?!...)`) are
+/// zero-width — they match a position, not characters. Quantifying a
+/// zero-width match (`(?<=x)+`) is semantically meaningless.
+/// Python silently ignores the quantifier. fancy-regex rejects it as invalid.
+///
+/// Handled quantifiers: `+`, `*`, `?`, `{n}`, `{n,}`, `{n,m}` (and lazy variants).
+pub(crate) fn normalize_pattern(pattern: &str) -> String {
+    let mut result = String::with_capacity(pattern.len());
+    let chars: Vec<char> = pattern.chars().collect();
+    let len = chars.len();
+    let mut i = 0;
+
+    // Stack to track group types. Each entry is true if the group is a lookaround.
+    let mut group_stack: Vec<bool> = Vec::new();
+
+    while i < len {
+        // Handle escape sequences
+        if chars[i] == '\\' && i + 1 < len {
+            if chars[i + 1] == '<' || chars[i + 1] == '>' {
+                // Normalization 1: \< and \> → literal < and >
+                result.push(chars[i + 1]);
+                i += 2;
                 continue;
             }
-            result.push(c);
+            // Other escape: copy both chars verbatim
+            result.push(chars[i]);
+            result.push(chars[i + 1]);
+            i += 2;
+            continue;
         }
 
-        result
+        // Skip character class contents (parens inside [...] are literal)
+        if chars[i] == '[' {
+            result.push(chars[i]);
+            i += 1;
+            // Handle negation
+            if i < len && chars[i] == '^' {
+                result.push(chars[i]);
+                i += 1;
+            }
+            // Handle literal ] at start of class
+            if i < len && chars[i] == ']' {
+                result.push(chars[i]);
+                i += 1;
+            }
+            while i < len && chars[i] != ']' {
+                if chars[i] == '\\' && i + 1 < len {
+                    result.push(chars[i]);
+                    result.push(chars[i + 1]);
+                    i += 2;
+                } else {
+                    result.push(chars[i]);
+                    i += 1;
+                }
+            }
+            if i < len {
+                result.push(chars[i]); // the ']'
+                i += 1;
+            }
+            continue;
+        }
+
+        // Track group openings
+        if chars[i] == '(' {
+            let is_lookaround = if i + 2 < len && chars[i + 1] == '?' {
+                // (?= or (?!
+                chars[i + 2] == '=' || chars[i + 2] == '!'
+                // (?<= or (?<!
+                || (i + 3 < len
+                    && chars[i + 2] == '<'
+                    && (chars[i + 3] == '=' || chars[i + 3] == '!'))
+            } else {
+                false
+            };
+            group_stack.push(is_lookaround);
+            result.push(chars[i]);
+            i += 1;
+            continue;
+        }
+
+        // Track group closings
+        if chars[i] == ')' {
+            let is_lookaround = group_stack.pop().unwrap_or(false);
+            result.push(chars[i]);
+            i += 1;
+
+            // Normalization 2: strip quantifiers after lookaround close
+            if is_lookaround && i < len {
+                i = skip_quantifier(&chars, i);
+            }
+            continue;
+        }
+
+        result.push(chars[i]);
+        i += 1;
     }
+
+    result
+}
+
+/// Advance past a quantifier (`+`, `*`, `?`, `{n,m}`) and optional lazy modifier.
+/// Returns the new index. If no quantifier is found, returns the input index unchanged.
+fn skip_quantifier(chars: &[char], mut i: usize) -> usize {
+    let len = chars.len();
+    if i >= len {
+        return i;
+    }
+    match chars[i] {
+        '+' | '*' | '?' => {
+            i += 1;
+            // Also skip lazy modifier ?
+            if i < len && chars[i] == '?' {
+                i += 1;
+            }
+        }
+        '{' => {
+            let start = i;
+            i += 1;
+            // Expect digits
+            if i >= len || !chars[i].is_ascii_digit() {
+                return start; // Not a valid quantifier
+            }
+            while i < len && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i < len && chars[i] == ',' {
+                i += 1;
+                while i < len && chars[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            if i < len && chars[i] == '}' {
+                i += 1;
+                // Also skip lazy modifier ?
+                if i < len && chars[i] == '?' {
+                    i += 1;
+                }
+            } else {
+                return start; // Not a valid quantifier
+            }
+        }
+        _ => {} // Not a quantifier, don't skip
+    }
+    i
 }
 
 #[cfg(test)]
@@ -259,5 +388,57 @@ mod tests {
         // The pattern should have literal < and > after normalization
         assert!(v.pattern.contains("<no date>"));
         assert!(!v.pattern.contains(r"\<"));
+    }
+
+    #[test]
+    fn test_normalize_pattern_angle_brackets() {
+        assert_eq!(normalize_pattern(r"^\s*\<\S+"), r"^\s*<\S+");
+        assert_eq!(normalize_pattern(r"\<omited\>"), "<omited>");
+        // Regular escapes should not be affected
+        assert_eq!(normalize_pattern(r"\s+\d+"), r"\s+\d+");
+        // Only \< and \> are affected, not < and > alone
+        assert_eq!(normalize_pattern("<already>"), "<already>");
+    }
+
+    #[test]
+    fn test_normalize_pattern_lookaround_quantifiers() {
+        // Lookbehind with +
+        assert_eq!(
+            normalize_pattern(r"(?<=[^()\s])+"),
+            r"(?<=[^()\s])"
+        );
+        // Lookahead with *
+        assert_eq!(normalize_pattern(r"(?=foo)*"), r"(?=foo)");
+        // Negative lookbehind with ?
+        assert_eq!(normalize_pattern(r"(?<!bar)?"), r"(?<!bar)");
+        // Negative lookahead with {2,3}
+        assert_eq!(normalize_pattern(r"(?!baz){2,3}"), r"(?!baz)");
+        // Lazy quantifier
+        assert_eq!(normalize_pattern(r"(?<=x)+?"), r"(?<=x)");
+    }
+
+    #[test]
+    fn test_normalize_pattern_preserves_normal_groups() {
+        // Regular groups should keep their quantifiers
+        assert_eq!(normalize_pattern(r"(foo)+"), r"(foo)+");
+        assert_eq!(normalize_pattern(r"(?:bar)*"), r"(?:bar)*");
+        assert_eq!(normalize_pattern(r"(?P<name>baz){2}"), r"(?P<name>baz){2}");
+    }
+
+    #[test]
+    fn test_normalize_pattern_combined() {
+        // Both normalizations in one pattern (like a real template rule)
+        let input = r"^\s+\<omited\s+output\>(?<=[^()\s])+";
+        let expected = r"^\s+<omited\s+output>(?<=[^()\s])";
+        assert_eq!(normalize_pattern(input), expected);
+    }
+
+    #[test]
+    fn test_normalize_pattern_char_class_with_parens() {
+        // Parens inside character classes are literal, not group delimiters
+        assert_eq!(
+            normalize_pattern(r"(?<=[^()\s])+(\s+foo)"),
+            r"(?<=[^()\s])(\s+foo)"
+        );
     }
 }
