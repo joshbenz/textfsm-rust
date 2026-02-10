@@ -154,10 +154,17 @@ impl<'t> Parser<'t> {
 
         for rule in &state.rules {
             if let Ok(Some(captures)) = rule.regex.captures(line) {
-                // Extract matched values
+                // Extract matched values.
+                //
+                // For each value, if the named group matched, assign the captured
+                // text. If the group exists in the rule but didn't capture (optional
+                // group), call assign_none() to clear the value — matching Python's
+                // behavior where groupdict() yields None and AssignVar(None) is called.
                 for vs in &mut self.value_states {
                     if let Some(matched) = captures.name(&vs.def.name) {
                         vs.assign(matched.as_str().to_string(), &mut self.results);
+                    } else if rule.regex_pattern.contains(&format!("(?P<{}>", vs.def.name)) {
+                        vs.assign_none();
                     }
                 }
 
@@ -262,8 +269,7 @@ mod tests {
 
     #[test]
     fn test_simple_parse() {
-        let template_str = r#"
-Value Interface (\S+)
+        let template_str = r#"Value Interface (\S+)
 Value Status (up|down)
 
 Start
@@ -285,8 +291,7 @@ Start
 
     #[test]
     fn test_parse_to_dicts() {
-        let template_str = r#"
-Value Name (\S+)
+        let template_str = r#"Value Name (\S+)
 Value Age (\d+)
 
 Start
@@ -306,8 +311,7 @@ Start
 
     #[test]
     fn test_required_skips_empty() {
-        let template_str = r#"
-Value Required Name (\S+)
+        let template_str = r#"Value Required Name (\S+)
 Value Optional (\S+)
 
 Start
@@ -325,5 +329,61 @@ Start
 
         assert_eq!(results.len(), 1);
         assert_eq!(results[0][0], Value::Single("bar".into()));
+    }
+
+    #[test]
+    fn test_filldown_clears_when_optional_group_unmatched() {
+        // Simulates the bug with templates like arista_eos_show_ip_bgp_detail
+        // where a Filldown value with an optional capture should be cleared
+        // when the group doesn't participate in a match.
+        let template_str = r#"Value Filldown PREFIX (\S+)
+Value Filldown PREFIX_LENGTH (\d+)
+
+Start
+  ^Prefix:\s+${PREFIX}\s*(len:\s*${PREFIX_LENGTH})?
+  ^--- -> Record
+
+EOF
+"#;
+
+        let template = Template::parse_str(template_str).unwrap();
+        let mut parser = template.parser();
+
+        // First record: both groups match (PREFIX and PREFIX_LENGTH)
+        // Second record: PREFIX matches but PREFIX_LENGTH optional group doesn't
+        let input = "\
+Prefix: 10.0.0.0 len: 24
+---
+Prefix: 192.168.1.0
+---
+";
+        let results = parser.parse_text(input).unwrap();
+
+        assert_eq!(results.len(), 2);
+        // First record: both values captured
+        assert_eq!(results[0][0], Value::Single("10.0.0.0".into()));
+        assert_eq!(results[0][1], Value::Single("24".into()));
+        // Second record: PREFIX_LENGTH should be Empty (not stale "24" from Filldown)
+        assert_eq!(results[1][0], Value::Single("192.168.1.0".into()));
+        assert_eq!(results[1][1], Value::Empty);
+    }
+
+    #[test]
+    fn test_rule_with_escaped_angle_brackets() {
+        // Templates like fortinet_get_system_ha_status use \< in rules
+        let template_str = r#"Value DateTime (\S+)
+
+Start
+  ^\s*<${DateTime}> -> Record
+"#;
+
+        let template = Template::parse_str(template_str).unwrap();
+        let mut parser = template.parser();
+
+        let input = "  <2020/11/18> some text\n";
+        let results = parser.parse_text(input).unwrap();
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0][0], Value::Single("2020/11/18".into()));
     }
 }

@@ -10,8 +10,7 @@
 //! ```rust
 //! use textfsm_core::Template;
 //!
-//! let template_str = r#"
-//! Value Name (\S+)
+//! let template_str = r#"Value Name (\S+)
 //! Value Age (\d+)
 //!
 //! Start
