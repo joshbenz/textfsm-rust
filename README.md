@@ -6,6 +6,10 @@ A Rust implementation of Google's [TextFSM](https://github.com/google/textfsm) t
 
 TextFSM is a template-based state machine originally developed by Google for parsing CLI output from network devices. This crate provides a native Rust implementation with the same template syntax and behavior.
 
+## Shameless Plug
+
+Need a way to get some text to parse? Checkout [ferrissh](https://github.com/joshbenz/ferrissh) an Async SSH cli scraper inspired by scrapli and netmiko
+
 ## Features
 
 - **Battle-tested compatibility** - 97.51% strict pass rate against [ntc-templates](https://github.com/networktocode/ntc-templates) (1762/1807 tests), matching Python's TextFSM exactly
